@@ -70,25 +70,6 @@ async function readRecord(key) {
   }
 }
 
-export async function saveWorkspace(record) {
-  const payload = {
-    ...record,
-    id: RECORD_ID,
-    version: VERSION,
-    updatedAt: Date.now(),
-  };
-  try {
-    await withStore("readwrite", (store) => {
-      store.put(payload);
-      return payload;
-    });
-    window.localStorage.setItem(ACTIVE_MARKER, "1");
-    return { ok: true };
-  } catch (error) {
-    return { ok: false, code: "workspace_save_failed" };
-  }
-}
-
 export async function loadWorkspace() {
   try {
     const record = await readRecord(RECORD_ID);
@@ -107,16 +88,6 @@ export async function loadWorkspace() {
   } catch (error) {
     return { ok: false, code: "workspace_read_failed", record: null };
   }
-}
-
-export async function clearWorkspace() {
-  try {
-    await withStore("readwrite", (store) => store.delete(RECORD_ID));
-  } catch (error) {
-    return { ok: false, code: "workspace_clear_failed" };
-  }
-  window.localStorage.removeItem(ACTIVE_MARKER);
-  return { ok: true };
 }
 
 function validUnifiedRecord(record) {
@@ -151,6 +122,12 @@ function normalizedUnified(record) {
         ? record.preferences
         : {},
   };
+}
+
+export function markCurrentResultSource(source) {
+  for (const node of document.querySelectorAll("[data-source-current]")) {
+    node.hidden = node.dataset.sourceCurrent !== source;
+  }
 }
 
 export async function saveUnifiedWorkspace(record) {
@@ -188,6 +165,25 @@ export async function loadUnifiedWorkspace() {
   }
 }
 
+let updateChain = Promise.resolve();
+
+export function updateUnifiedWorkspace(mutator) {
+  const operation = updateChain.then(async () => {
+    const loaded = await loadUnifiedWorkspace();
+    if (!loaded.ok) {
+      return loaded;
+    }
+    const record = loaded.record || emptyUnifiedWorkspace();
+    const next = mutator(record) || record;
+    return saveUnifiedWorkspace(next);
+  });
+  updateChain = operation.then(
+    () => undefined,
+    () => undefined
+  );
+  return operation;
+}
+
 export async function loadOrMigrateUnifiedWorkspace() {
   const unified = await loadUnifiedWorkspace();
   if (!unified.ok || unified.record) {
@@ -223,12 +219,10 @@ export async function loadOrMigrateUnifiedWorkspace() {
   if (!saved.ok) {
     return saved;
   }
-  if (legacy.record.kind === "position") {
-    try {
-      await withStore("readwrite", (store) => store.delete(RECORD_ID));
-    } catch (error) {
-      return { ok: false, code: "workspace_clear_failed" };
-    }
+  try {
+    await withStore("readwrite", (store) => store.delete(RECORD_ID));
+  } catch (error) {
+    return { ok: false, code: "workspace_clear_failed" };
   }
   return {
     ok: true,
@@ -238,23 +232,18 @@ export async function loadOrMigrateUnifiedWorkspace() {
 }
 
 export async function clearUnifiedWorkspace() {
-  const legacy = await loadWorkspace();
   try {
     await withStore(
       "readwrite",
       (store) => {
         store.delete(UNIFIED_RECORD_ID);
-        if (legacy.ok && legacy.record?.kind === "position") {
-          store.delete(RECORD_ID);
-        }
+        store.delete(RECORD_ID);
       }
     );
   } catch (error) {
     return { ok: false, code: "workspace_clear_failed" };
   }
-  if (!legacy.ok || legacy.record?.kind !== "game") {
-    window.localStorage.removeItem(ACTIVE_MARKER);
-  }
+  window.localStorage.removeItem(ACTIVE_MARKER);
   return { ok: true };
 }
 

@@ -1,32 +1,8 @@
-{% extends "base.html" %}
-{% block title %}ChessFEN · {% trans %}PGN Game analysis{% endtrans %}{% endblock %}
-{% block description %}{% trans %}Analyze every Mainline Ply of a PGN Game in your browser.{% endtrans %}{% endblock %}
-{% block content %}
-<header class="tool-header">
-  <div>
-    <p class="eyebrow" aria-hidden="true">WORKSPACE / GAME ANALYSIS</p>
-    <h1>{% trans %}PGN Game analysis{% endtrans %}</h1>
-    <p class="tool-lead">{% trans %}Analyze every Mainline Ply by both sides. Stockfish runs in your browser.{% endtrans %}</p>
-  </div>
-  <div class="tool-header-links">
-    <a class="text-icon-button" href="/analysis">{% trans %}Position analysis{% endtrans %} <span aria-hidden="true">→</span></a>
-    <a class="text-icon-button" href="/learn/pgn">{% trans %}PGN guide{% endtrans %} <span aria-hidden="true">→</span></a>
-  </div>
-</header>
-
-{% include "analysis_llm_messages.html" %}
-{% include "analysis_ui_messages.html" %}
-{% include "analysis_export_messages.html" %}
-
-<noscript>
-  <p class="form-error">{% trans %}PGN Game analysis needs JavaScript because Stockfish runs in your browser.{% endtrans %}</p>
-</noscript>
-
 <div class="workspace-grid analysis-workspace">
   <section class="tool-panel">
     <p class="eyebrow" aria-hidden="true">01 / SOURCE</p>
     <h2>{% trans %}PGN{% endtrans %}</h2>
-    <form method="post" action="/tools/analysis/pgn" enctype="multipart/form-data" class="pgn-form">
+    <form method="post" action="/analysis?source=game" enctype="multipart/form-data" class="pgn-form" data-form-error="{{ error or '' }}" data-game-opened="{{ 'true' if game_data else 'false' }}">
       {% if error == "invalid_pgn" %}<p class="form-error" role="alert">{% trans %}Invalid PGN{% endtrans %}</p>{% endif %}
       {% if error == "invalid_game" %}<p class="form-error" role="alert">{% trans %}Game not found{% endtrans %}</p>{% endif %}
       {% if error == "pgn_too_large" %}<p class="form-error" role="alert">{% trans %}The PGN must be 1 MB or smaller.{% endtrans %}</p>{% endif %}
@@ -58,6 +34,7 @@
       </div>
       {% endif %}
     </form>
+    <p class="analysis-stale" data-game-stale role="status" hidden>{% trans %}Input changed. The displayed Analysis is Stale; analyze again to generate Explanations.{% endtrans %}</p>
     {% if game_data %}
     <div
       data-game-root
@@ -124,6 +101,7 @@
       <div class="analysis-result-head">
         <div>
           <p class="eyebrow" aria-hidden="true">RESULT / GAME</p>
+          <p class="analysis-result-source" data-game-result-source>{% trans %}Game analysis{% endtrans %}</p>
           <h2 data-game-title>{{ game_data.white }} {% trans %}vs{% endtrans %} {{ game_data.black }}</h2>
         </div>
         <span class="subtle-meta">{{ game_data.result }}</span>
@@ -224,11 +202,3 @@
     </div>
   </section>
 </div>
-
-{% endblock %}
-{% block body_scripts %}
-<script type="module" src="/static/js/analysis-settings.js"></script>
-<script type="module" src="/static/js/analysis-tabs.js"></script>
-<script type="module" src="/static/js/analysis-workspace-restore.js"></script>
-<script type="module" src="/static/js/analysis-game.js"></script>
-{% endblock %}

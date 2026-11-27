@@ -1,27 +1,35 @@
 {% extends "base.html" %}
 
-{% block title %}ChessFEN · {% trans %}Position analysis{% endtrans %}{% endblock %}
+{% set is_game = source == "game" %}
+{% block title %}ChessFEN · {% if is_game %}{% trans %}PGN Game analysis{% endtrans %}{% else %}{% trans %}Position analysis{% endtrans %}{% endif %}{% endblock %}
 
-{% block description %}{% trans %}Analyze a legal Full FEN with Stockfish running in your browser.{% endtrans %}{% endblock %}
+{% block description %}{% if is_game %}{% trans %}Analyze every Mainline Ply of a PGN Game in your browser.{% endtrans %}{% else %}{% trans %}Analyze a legal Full FEN with Stockfish running in your browser.{% endtrans %}{% endif %}{% endblock %}
 
 {% block content %}
 <header class="tool-header">
   <div>
-    <p class="eyebrow" aria-hidden="true">WORKSPACE / POSITION ANALYSIS</p>
-    <h1>{% trans %}Position analysis{% endtrans %}</h1>
-    <p class="tool-lead">{% trans %}Analyze a legal Full FEN locally in your browser. Stockfish runs on your device; no chess engine runs on the server.{% endtrans %}</p>
-    <p class="field-hint">{% trans %}FEN alone does not identify a previous Ply.{% endtrans %}</p>
+    <p class="eyebrow" aria-hidden="true">WORKSPACE / {% if is_game %}GAME ANALYSIS{% else %}POSITION ANALYSIS{% endif %}</p>
+    <h1>{% if is_game %}{% trans %}PGN Game analysis{% endtrans %}{% else %}{% trans %}Position analysis{% endtrans %}{% endif %}</h1>
+    <p class="tool-lead">{% if is_game %}{% trans %}Analyze every Mainline Ply by both sides. Stockfish runs in your browser.{% endtrans %}{% else %}{% trans %}Analyze a legal Full FEN locally in your browser. Stockfish runs on your device; no chess engine runs on the server.{% endtrans %}{% endif %}</p>
+    {% if not is_game %}<p class="field-hint">{% trans %}FEN alone does not identify a previous Ply.{% endtrans %}</p>{% endif %}
   </div>
+  {% if is_game %}
+  <div class="tool-header-links">
+    <a class="text-icon-button" href="/learn/pgn">{% trans %}PGN guide{% endtrans %} <span aria-hidden="true">→</span></a>
+  </div>
+  {% endif %}
 </header>
 
 <nav class="analysis-source-nav" data-analysis-source-nav aria-label="{% trans %}Analysis source{% endtrans %}">
-  <a href="/analysis" aria-current="page">
+  <a href="/analysis?source=position" data-analysis-source-link="position"{% if not is_game %} aria-current="page"{% endif %}>
     <span class="analysis-source-index" aria-hidden="true">01</span>
     <span>{% trans %}Position analysis{% endtrans %}</span>
+    <span class="analysis-source-current" data-source-current="position" hidden>{% trans %}Current result{% endtrans %}</span>
   </a>
-  <a href="/tools/analysis/pgn" data-analysis-source-game>
+  <a href="/analysis?source=game" data-analysis-source-link="game"{% if is_game %} aria-current="page"{% endif %}>
     <span class="analysis-source-index" aria-hidden="true">02</span>
     <span>{% trans %}Game analysis{% endtrans %}</span>
+    <span class="analysis-source-current" data-source-current="game" hidden>{% trans %}Current result{% endtrans %}</span>
   </a>
 </nav>
 
@@ -30,9 +38,12 @@
 {% include "analysis_export_messages.html" %}
 
 <noscript>
-  <p class="form-error">{% trans %}Position analysis needs JavaScript because Stockfish runs in your browser.{% endtrans %}</p>
+  <p class="form-error">{% if is_game %}{% trans %}PGN Game analysis needs JavaScript because Stockfish runs in your browser.{% endtrans %}{% else %}{% trans %}Position analysis needs JavaScript because Stockfish runs in your browser.{% endtrans %}{% endif %}</p>
 </noscript>
 
+{% if is_game %}
+{% include "analysis_game_body.html" %}
+{% else %}
 <div
   class="workspace-grid analysis-workspace"
   data-analysis-root
@@ -251,10 +262,16 @@
     </div>
   </section>
 </div>
+{% endif %}
 {% endblock %}
 
 {% block body_scripts %}
 <script type="module" src="/static/js/analysis-settings.js"></script>
 <script type="module" src="/static/js/analysis-tabs.js"></script>
+{% if is_game %}
+<script type="module" src="/static/js/analysis-workspace-restore.js"></script>
+<script type="module" src="/static/js/analysis-game.js"></script>
+{% else %}
 <script type="module" src="/static/js/analysis.js"></script>
+{% endif %}
 {% endblock %}

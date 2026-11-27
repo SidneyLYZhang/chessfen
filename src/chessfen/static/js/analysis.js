@@ -13,11 +13,11 @@ import {
 import {
   SEARCH_PRESETS,
   clearUnifiedWorkspace,
-  emptyUnifiedWorkspace,
   engineSettingsCompatible,
   engineSnapshot,
   loadOrMigrateUnifiedWorkspace,
-  saveUnifiedWorkspace,
+  markCurrentResultSource,
+  updateUnifiedWorkspace,
 } from "/static/js/analysis-workspace.js";
 import {
   buildPositionMarkdown,
@@ -529,9 +529,9 @@ function initializeAnalysis() {
   const resultSourceElement = root.querySelector(
     "[data-analysis-result-source]"
   );
-  const gameSourceLink = document.querySelector(
-    "[data-analysis-source-game]"
-  );
+  const sourceLinks = [
+    ...document.querySelectorAll("[data-analysis-source-link]"),
+  ];
   const errorElement = root.querySelector("[data-analysis-error]");
   const moveErrorElement = root.querySelector("[data-analysis-move-error]");
   const emptyState = root.querySelector("[data-analysis-empty]");
@@ -758,8 +758,18 @@ function initializeAnalysis() {
     resetEngineDisplay();
     setStale(false);
     if (workspaceRecord) {
-      workspaceRecord.current = null;
-      void saveUnifiedWorkspace(workspaceRecord);
+      if (workspaceRecord.current?.source === "position") {
+        workspaceRecord.current = null;
+      }
+      markCurrentResultSource(workspaceRecord.current?.source || null);
+      const draft = currentDraft();
+      void updateUnifiedWorkspace((record) => {
+        if (record.current?.source === "position") {
+          record.current = null;
+        }
+        record.drafts.position = draft;
+        return record;
+      });
     }
     setStatus("ready");
     statusElement.textContent = uiText.settings_changed_restart;
@@ -777,6 +787,10 @@ function initializeAnalysis() {
   let lastRunInput = null;
   let workspaceRecord = null;
   let workspaceReady = false;
+  let resolveWorkspaceReady = null;
+  const workspaceReadyPromise = new Promise((resolve) => {
+    resolveWorkspaceReady = resolve;
+  });
   let draftSaveTimer = null;
   let stale = false;
   let summaryController = null;
@@ -821,13 +835,6 @@ function initializeAnalysis() {
       fen: fenInput.value.trim(),
       move: moveInput.value.trim(),
     };
-  }
-
-  function ensureWorkspaceRecord() {
-    if (!workspaceRecord) {
-      workspaceRecord = emptyUnifiedWorkspace();
-    }
-    return workspaceRecord;
   }
 
   function positionCurrent(status, result = null) {
@@ -882,9 +889,11 @@ function initializeAnalysis() {
     if (!workspaceReady) {
       return;
     }
-    const record = ensureWorkspaceRecord();
-    record.drafts.position = currentDraft();
-    const saved = await saveUnifiedWorkspace(record);
+    const draft = currentDraft();
+    const saved = await updateUnifiedWorkspace((record) => {
+      record.drafts.position = draft;
+      return record;
+    });
     if (!saved.ok) {
       setWorkspaceStatus(messages.workspaceUnsaved, true);
     } else {
@@ -896,8 +905,6 @@ function initializeAnalysis() {
   }
 
   function scheduleDraftSave() {
-    const record = ensureWorkspaceRecord();
-    record.drafts.position = currentDraft();
     syncStaleState();
     if (draftSaveTimer !== null) {
       clearTimeout(draftSaveTimer);
@@ -910,15 +917,17 @@ function initializeAnalysis() {
 
   async function persistPosition(status, result = null) {
     workspaceReady = true;
-    const record = ensureWorkspaceRecord();
     const current = positionCurrent(status, result);
-    record.drafts.position = current.input;
-    record.current = current;
-    const saved = await saveUnifiedWorkspace(record);
+    const saved = await updateUnifiedWorkspace((record) => {
+      record.drafts.position = current.input;
+      record.current = current;
+      return record;
+    });
     if (!saved.ok) {
       setWorkspaceStatus(messages.workspaceUnsaved, true);
     } else {
       workspaceRecord = saved.record;
+      markCurrentResultSource("position");
       if (workspaceDiscard) {
         workspaceDiscard.hidden = false;
       }
@@ -998,21 +1007,21 @@ function initializeAnalysis() {
 
   async function restorePositionWorkspace() {
     const loaded = await loadOrMigrateUnifiedWorkspace();
-    workspaceReady = true;
-    root.dataset.workspaceReady = "true";
-    if (!loaded.ok) {
-      setWorkspaceStatus(messages.workspaceCorrupt, true);
-      return;
-    }
-    const record = loaded.record;
-    if (!record) {
-      return;
-    }
-    workspaceRecord = record;
-    const draft = record.drafts.position;
-    fenInput.value = draft.fen || "";
-    moveInput.value = draft.move || "";
-    if (loaded.migrated) {
+    try {
+      if (!loaded.ok) {
+        setWorkspaceStatus(messages.workspaceCorrupt, true);
+        return;
+      }
+      const record = loaded.record;
+      if (!record) {
+        return;
+      }
+      workspaceRecord = record;
+      markCurrentResultSource(record.current?.source || null);
+      const draft = record.drafts.position;
+      fenInput.value = draft.fen || "";
+      moveInput.value = draft.move || "";
+      if (loaded.migrated) {
       applyMigratedPreferences(record);
       setStatus("ready");
       statusElement.textContent = messages.rulesUpdated;
@@ -1043,7 +1052,11 @@ function initializeAnalysis() {
         return;
       }
       workspaceRecord.current = null;
-      await saveUnifiedWorkspace(workspaceRecord);
+      await updateUnifiedWorkspace((record) => {
+        record.current = null;
+        return record;
+      });
+      markCurrentResultSource(null);
       setWorkspaceStatus(messages.workspaceInvalidated, true);
       setStale(false);
       return;
@@ -1072,6 +1085,12 @@ function initializeAnalysis() {
     if (workspaceDiscard) {
       workspaceDiscard.hidden = false;
     }
+    } finally {
+      workspaceReady = true;
+      root.dataset.workspaceReady = "true";
+      resolveWorkspaceReady?.();
+      resolveWorkspaceReady = null;
+    }
   }
 
   workspaceDiscard?.addEventListener("click", async () => {
@@ -1080,21 +1099,28 @@ function initializeAnalysis() {
     if (!result.ok) return;
     workspaceRecord = null;
     workspaceDiscard.hidden = true;
+    markCurrentResultSource(null);
     setStale(false);
     setWorkspaceStatus(uiText.workspace_discarded, false);
   });
 
   fenInput.addEventListener("input", scheduleDraftSave);
   moveInput.addEventListener("input", scheduleDraftSave);
-  gameSourceLink?.addEventListener("click", async (event) => {
-    event.preventDefault();
-    if (draftSaveTimer !== null) {
-      clearTimeout(draftSaveTimer);
-      draftSaveTimer = null;
-    }
-    await persistDraft();
-    window.location.assign(gameSourceLink.href);
-  });
+  for (const link of sourceLinks) {
+    link.addEventListener("click", async (event) => {
+      if (link.getAttribute("aria-current") === "page") {
+        return;
+      }
+      event.preventDefault();
+      if (draftSaveTimer !== null) {
+        clearTimeout(draftSaveTimer);
+        draftSaveTimer = null;
+      }
+      await workspaceReadyPromise;
+      await persistDraft();
+      window.location.assign(link.href);
+    });
+  }
 
   function clearError() {
     errorElement.textContent = "";

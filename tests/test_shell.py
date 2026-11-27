@@ -11,6 +11,7 @@ _PUBLIC_PAGES = [
     "/tools/render",
     "/tools/pgn",
     "/analysis",
+    "/analysis?source=game",
     "/tools/analysis/pgn",
     "/tools/recognize",
     "/settings",
@@ -111,10 +112,17 @@ def test_pages_load_only_their_scoped_scripts(client: TestClient) -> None:
         elif path == "/settings":
             assert page.text.count("<script") == 2, path
             assert '<script type="module" src="/static/js/settings.js"></script>' in page.text, path
-        elif path == "/tools/analysis/pgn":
+        elif path in {
+            "/analysis?source=game",
+            "/tools/analysis/pgn",
+        }:
             assert page.text.count("<script") == 5, path
             assert (
                 '<script type="module" src="/static/js/analysis-game.js"></script>'
+                in page.text
+            ), path
+            assert (
+                '<script type="module" src="/static/js/analysis-workspace-restore.js"></script>'
                 in page.text
             ), path
             assert (
@@ -140,7 +148,7 @@ def test_home_hero_cards_and_open_strip(client: TestClient) -> None:
     assert 'class="secondary-button" href="/tools/recognize"' in page.text
     assert 'class="tool-card"' in page.text
     assert page.text.count('class="tool-card"') == 4
-    assert 'href="/tools/analysis/pgn"' in page.text
+    assert 'href="/analysis?source=game"' in page.text
     assert page.text.count('href="/settings"') >= 2
     assert 'class="open-strip"' in page.text
     assert "One Docker image" in page.text

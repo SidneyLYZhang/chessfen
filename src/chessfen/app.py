@@ -75,11 +75,15 @@ async def upload_size_guard(request: Request, call_next):
 
 
 async def analysis_body_guard(request: Request, call_next):
-    if request.method == "POST" and request.url.path.startswith(
-        "/tools/analysis/"
+    if request.method == "POST" and (
+        request.url.path.startswith("/tools/analysis/")
+        or request.url.path == "/analysis"
     ):
         limit = ANALYSIS_REQUEST_MAX_BYTES
-        if request.url.path == "/tools/analysis/pgn":
+        if request.url.path in {
+            "/tools/analysis/pgn",
+            "/analysis",
+        }:
             limit = PGN_MAX_BYTES + _UPLOAD_OVERHEAD
         elif request.url.path == "/tools/analysis/game/results":
             limit = ANALYSIS_GAME_RESULTS_MAX_BYTES

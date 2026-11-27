@@ -12,12 +12,11 @@ import {
   unlockLlm,
 } from "/static/js/analysis-llm.js";
 import {
-  clearWorkspace,
   engineSettingsCompatible,
   engineSnapshot,
-  loadWorkspace,
-  saveWorkspace,
-  workspaceIsActive,
+  loadOrMigrateUnifiedWorkspace,
+  markCurrentResultSource,
+  updateUnifiedWorkspace,
 } from "/static/js/analysis-workspace.js";
 import {
   buildGameMarkdown,
@@ -85,6 +84,8 @@ function initializeGameAnalysis() {
   let playbackToken = 0;
   let boardRequest = 0;
   let selectRequest = 0;
+  let lastRunInput = null;
+  let stale = false;
   const normalizedLines = new Map();
   let explanationBusy = false;
   const llmText = readMessages("llm-message");
@@ -132,6 +133,13 @@ function initializeGameAnalysis() {
   const explanationPassphrase = document.querySelector("[data-game-explanation-passphrase]");
   const explanationStatus = document.querySelector("[data-game-explanation-status]");
   const explanationUsage = document.querySelector("[data-game-explanation-usage]");
+  const explanationGenerate = document.querySelector(
+    "[data-game-explanation-generate]"
+  );
+  const staleElement = document.querySelector("[data-game-stale]");
+  window.addEventListener("chessfen:game-stale-cleared", () => {
+    setStale(false);
+  });
   const batchPlan = document.querySelector("[data-game-batch-plan]");
   const batchPreview = document.querySelector("[data-game-batch-preview]");
   const batchGenerate = document.querySelector("[data-game-batch-generate]");
@@ -238,13 +246,47 @@ function initializeGameAnalysis() {
     workspaceStatus.dataset.error = isError ? "true" : "false";
   }
 
-  function gameRecord(status, result = analysis) {
+  function currentGameInput() {
     const form = document.querySelector(".pgn-form");
-    const pgn = form?.querySelector("#pgn")?.value || "";
-    const gameIndex = form?.querySelector("#game_index")?.value || "";
     return {
-      kind: "game",
-      input: { pgn, gameIndex },
+      pgn: form?.querySelector("#pgn")?.value || "",
+      gameIndex: form?.querySelector("#game_index")?.value || "",
+    };
+  }
+
+  function setStale(value) {
+    stale = Boolean(value);
+    if (staleElement) {
+      staleElement.hidden = !stale;
+    }
+    for (const control of [
+      explanationGenerate,
+      batchPreview,
+      summaryRetry,
+    ]) {
+      if (control) {
+        control.disabled = stale;
+      }
+    }
+  }
+
+  function syncStale() {
+    const input = currentGameInput();
+    setStale(
+      Boolean(
+        analysis &&
+          lastRunInput &&
+          (input.pgn !== lastRunInput.pgn ||
+            input.gameIndex !== lastRunInput.gameIndex)
+      )
+    );
+  }
+
+  function gameCurrent(status, result = analysis) {
+    const input = lastRunInput || currentGameInput();
+    return {
+      source: "game",
+      input,
       settings: { ...analysisSettings },
       engine: {
         ...engineSnapshot(
@@ -270,14 +312,23 @@ function initializeGameAnalysis() {
   }
 
   async function persistGame(status, result = analysis) {
-    const saved = await saveWorkspace(gameRecord(status, result));
+    const current = gameCurrent(status, result);
+    const draft = currentGameInput();
+    const saved = await updateUnifiedWorkspace((record) => {
+      record.drafts.game = draft;
+      record.current = current;
+      return record;
+    });
     if (!saved.ok) {
       setWorkspaceStatus(
         uiText.workspace_unsaved,
         true
       );
-    } else if (workspaceStatus?.dataset.error === "true") {
-      setWorkspaceStatus("");
+    } else {
+      markCurrentResultSource("game");
+      if (workspaceStatus?.dataset.error === "true") {
+        setWorkspaceStatus("");
+      }
     }
   }
 
@@ -773,6 +824,10 @@ function initializeGameAnalysis() {
 
   async function prepareBatch() {
     if (batchBusy) return;
+    if (stale) {
+      batchStatus.textContent = staleElement?.textContent || "";
+      return;
+    }
     let targets;
     try {
       targets = await gameTargets();
@@ -827,6 +882,10 @@ function initializeGameAnalysis() {
 
   async function generateBatches(profile, startIndex = 0) {
     if (batchBusy || !batchBatches) return;
+    if (stale) {
+      batchStatus.textContent = staleElement?.textContent || "";
+      return;
+    }
     batchBusy = true;
     batchPreview.disabled = true;
     batchController = new AbortController();
@@ -928,6 +987,7 @@ function initializeGameAnalysis() {
     status.textContent = restored
       ? uiText.workspace_restored
       : labels.complete;
+    syncStale();
   }
 
   async function finish() {
@@ -969,6 +1029,8 @@ function initializeGameAnalysis() {
 
   async function runQueue(reset) {
     hasStarted = true;
+    lastRunInput = openedGameInput;
+    setStale(false);
     if (reset) {
       completed.fill(null);
       analysis = null;
@@ -1094,65 +1156,47 @@ function initializeGameAnalysis() {
   }
 
   const pgnForm = document.querySelector(".pgn-form");
-  let confirmedSubmit = false;
-  pgnForm?.addEventListener("submit", async (event) => {
-    if (confirmedSubmit) {
-      confirmedSubmit = false;
-      return;
-    }
-    const submitter =
-      event.submitter instanceof HTMLElement ? event.submitter : null;
-    if (submitter?.name !== "mode" || submitter.value !== "open") {
-      return;
-    }
-    event.preventDefault();
-    const loaded = await loadWorkspace();
-    const record = loaded.ok ? loaded.record : null;
-    const pgn = pgnForm.querySelector("#pgn")?.value || "";
-    const gameIndex = pgnForm.querySelector("#game_index")?.value || "";
-    const sameGame =
-      record?.kind === "game" &&
-      record.input?.pgn === pgn &&
-      (record.input?.gameIndex || "") === gameIndex;
-    if (record && !sameGame) {
-      const message =
-        record.kind === "position"
-          ? uiText.cross_kind_workspace_confirm
-          : uiText.replace_workspace_confirm;
-      if (!window.confirm(message)) {
-        return;
-      }
-    }
-    confirmedSubmit = true;
-    pgnForm.requestSubmit(submitter);
-  });
+  const openedGameInput = {
+    pgn: pgnForm?.querySelector("#pgn")?.value || game.pgn || "",
+    gameIndex:
+      pgnForm?.querySelector("#game_index")?.value || "",
+  };
+  for (const input of [
+    pgnForm?.querySelector("#pgn"),
+    pgnForm?.querySelector("#game_index"),
+  ]) {
+    input?.addEventListener("input", syncStale);
+    input?.addEventListener("change", syncStale);
+  }
 
   async function restoreGameWorkspace() {
-    const loaded = await loadWorkspace();
+    const loaded = await loadOrMigrateUnifiedWorkspace();
     if (!loaded.ok) {
       setWorkspaceStatus(uiText.workspace_corrupt, true);
       return;
     }
     const record = loaded.record;
-    if (!record || record.kind !== "game") {
+    const current =
+      record?.current?.source === "game" ? record.current : null;
+    if (!current) {
       if (workspaceRestore) {
         workspaceRestore.hidden = true;
       }
       return;
     }
+    lastRunInput = current.input || currentGameInput();
     const sameGame =
-      record.gameData?.start_fen === game.start_fen &&
-      record.gameData?.moves?.length === game.moves.length &&
-      record.gameData?.moves?.every(
+      current.gameData?.start_fen === game.start_fen &&
+      current.gameData?.moves?.length === game.moves.length &&
+      current.gameData?.moves?.every(
         (move, index) => move.uci === game.moves[index].uci
       );
     if (!sameGame) {
-      workspaceRestore.hidden = false;
       return;
     }
     if (
       !engineSettingsCompatible(
-        record.engine,
+        current.engine,
         analysisSettings,
         engineCandidatesForSettings[0].runtime
       )
@@ -1162,40 +1206,44 @@ function initializeGameAnalysis() {
       )) {
         return;
       }
-      await clearWorkspace();
+      await updateUnifiedWorkspace((record) => {
+        record.current = null;
+        return record;
+      });
+      markCurrentResultSource(null);
       setWorkspaceStatus(uiText.workspace_invalidated, true);
       return;
     }
-    if (record.engine?.mixed) {
+    if (current.engine?.mixed) {
       mixedRuntime = true;
-      engineRuntime = record.engine.runtime || "single-threaded";
+      engineRuntime = current.engine.runtime || "single-threaded";
       engine.mixedRuntime = true;
       paintRuntime(engineRuntime, true);
       setWorkspaceStatus(root.dataset.runtimeMixedMessage, false);
-    } else if (record.engine?.fallback) {
+    } else if (current.engine?.fallback) {
       runtimeFellBack = true;
-      engineRuntime = record.engine.runtime || "single-threaded";
+      engineRuntime = current.engine.runtime || "single-threaded";
       paintRuntime(engineRuntime, false);
       setWorkspaceStatus(root.dataset.runtimeFallbackMessage, false);
     }
-    if (Array.isArray(record.engine?.completed)) {
-      record.engine.completed.forEach((entry, index) => {
+    if (Array.isArray(current.engine?.completed)) {
+      current.engine.completed.forEach((entry, index) => {
         if (index < completed.length && entry?.lines) {
           completed[index] = entry;
         }
       });
     }
     hasStarted = completed.some(Boolean);
-    if (record.explanations && typeof record.explanations === "object") {
-      Object.assign(explanations, record.explanations);
+    if (current.explanations && typeof current.explanations === "object") {
+      Object.assign(explanations, current.explanations);
     }
-    summaryExplanation = record.summaryExplanation || null;
-    summaryMeta = record.summaryMeta || null;
-    if (record.usageTotals) Object.assign(usageTotals, record.usageTotals);
+    summaryExplanation = current.summaryExplanation || null;
+    summaryMeta = current.summaryMeta || null;
+    if (current.usageTotals) Object.assign(usageTotals, current.usageTotals);
     renderSummary();
     renderUsage();
-    if (record.result) {
-      await renderGameAnalysis(record.result, true);
+    if (current.result) {
+      await renderGameAnalysis(current.result, true);
       setBusy(false);
     } else if (hasStarted) {
       setBusy(false);
@@ -1207,12 +1255,18 @@ function initializeGameAnalysis() {
         .replace("{total}", String(total));
     }
     workspaceRestore.hidden = true;
+    setStale(false);
+    syncStale();
   }
 
   document.querySelector("[data-game-explanation-generate]")?.addEventListener(
     "click",
     async () => {
       if (explanationBusy || activePly <= 0 || !analysis) return;
+      if (stale) {
+        explanationStatus.textContent = staleElement?.textContent || "";
+        return;
+      }
       explanationBusy = true;
       try {
         const profile = loadLlmProfile();
@@ -1284,6 +1338,10 @@ function initializeGameAnalysis() {
 
   summaryRetry?.addEventListener("click", async () => {
     if (!lastSummaryProfile) return;
+    if (stale) {
+      batchStatus.textContent = staleElement?.textContent || "";
+      return;
+    }
     const profile = await ensureLlmReady();
     if (!profile) return;
     const result = await requestOverallSummary(
@@ -1335,44 +1393,6 @@ function initializeGameAnalysis() {
     batchStatus.textContent = uiText.summary_cancelling;
     batchWarning.hidden = false;
   });
-
-  function openSavedWorkspace(record) {
-    const form = document.createElement("form");
-    form.method = "post";
-    form.action = "/tools/analysis/pgn";
-    form.enctype = "multipart/form-data";
-    form.hidden = true;
-    for (const [name, value] of [
-      ["pgn", record.input.pgn],
-      ["game_index", record.input.gameIndex || ""],
-      ["mode", "open"],
-    ]) {
-      const input = document.createElement("input");
-      input.type = "hidden";
-      input.name = name;
-      input.value = value;
-      form.append(input);
-    }
-    document.body.append(form);
-    form.submit();
-  }
-
-  workspaceRestore
-    ?.querySelector("[data-workspace-restore-button]")
-    ?.addEventListener("click", async () => {
-      const loaded = await loadWorkspace();
-      const record = loaded.ok ? loaded.record : null;
-      if (!record?.input?.pgn) return;
-      openSavedWorkspace(record);
-    });
-  workspaceRestore
-    ?.querySelector("[data-workspace-discard-button]")
-    ?.addEventListener("click", async () => {
-      if (!window.confirm(uiText.workspace_discard_confirm)) return;
-      await clearWorkspace();
-      workspaceRestore.hidden = true;
-      setWorkspaceStatus(uiText.workspace_discarded, false);
-    });
 
   showBoard(game.start_fen).catch(() => showError(labels.board));
   root.dataset.gameReady = "true";

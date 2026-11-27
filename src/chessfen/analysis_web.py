@@ -245,12 +245,45 @@ def _analysis_page_response(
 
 @page_router.get("/analysis")
 def analysis_page(request: Request) -> HTMLResponse:
-    return _analysis_page_response(request, "analysis.html")
+    source = (
+        "game"
+        if request.query_params.get("source") == "game"
+        else "position"
+    )
+    return _analysis_page_response(
+        request,
+        "analysis.html",
+        {
+            "source": source,
+            "pgn": "",
+            "game_index": "",
+            "games": [],
+            "game_data": None,
+            "error": None,
+        },
+    )
+
+
+@page_router.post("/analysis")
+def analysis_unified_submit(
+    request: Request,
+    pgn: str = Form(""),
+    pgn_file: UploadFile | None = File(None),
+    game_index: str = Form(""),
+    mode: str = Form(""),
+) -> HTMLResponse:
+    return _game_submit(
+        request,
+        pgn=pgn,
+        pgn_file=pgn_file,
+        game_index=game_index,
+        mode=mode,
+    )
 
 
 @router.get("/analysis")
 def legacy_analysis_page() -> RedirectResponse:
-    return RedirectResponse("/analysis", status_code=307)
+    return RedirectResponse("/analysis?source=position", status_code=307)
 
 
 def _decode_pgn_bytes(raw: bytes) -> str:
@@ -272,8 +305,9 @@ def _pgn_page(
 ) -> HTMLResponse:
     return _analysis_page_response(
         request,
-        "analysis_pgn.html",
+        "analysis.html",
         {
+            "source": "game",
             "pgn": pgn,
             "game_index": game_index,
             "games": games or [],
@@ -329,17 +363,28 @@ def _game_payload(game: chess.pgn.Game) -> dict[str, object]:
 
 
 @router.get("/analysis/pgn")
-def analysis_pgn_page(request: Request) -> HTMLResponse:
-    return _pgn_page(request)
+def analysis_pgn_page() -> RedirectResponse:
+    return RedirectResponse("/analysis?source=game", status_code=307)
 
 
-@router.post("/analysis/pgn")
-def analysis_pgn_submit(
+@router.post("/analysis/pgn", response_model=None)
+def legacy_analysis_pgn_submit(
     request: Request,
-    pgn: str = Form(""),
-    pgn_file: UploadFile | None = File(None),
-    game_index: str = Form(""),
-    mode: str = Form(""),
+) -> HTMLResponse | RedirectResponse:
+    if not _is_same_origin(request):
+        return _pgn_page(
+            request, error="invalid_origin", status_code=403
+        )
+    return RedirectResponse("/analysis?source=game", status_code=307)
+
+
+def _game_submit(
+    request: Request,
+    *,
+    pgn: str,
+    pgn_file: UploadFile | None,
+    game_index: str,
+    mode: str,
 ) -> HTMLResponse:
     if not _is_same_origin(request):
         return _pgn_page(

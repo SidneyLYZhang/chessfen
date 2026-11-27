@@ -1477,14 +1477,8 @@ msgstr "Analyse neu starten und gespeicherte Ergebnisse löschen?"
 msgid "Restart analysis and clear saved engine results?"
 msgstr "Analyse neu starten und gespeicherte Engine-Ergebnisse löschen?"
 
-msgid "Replace the saved Analysis Workspace?"
-msgstr "Den gespeicherten Analyse-Arbeitsbereich ersetzen?"
-
 msgid "Replace the current Analysis result? Your drafts are preserved."
 msgstr "Das aktuelle Analyseergebnis ersetzen? Deine Eingabeentwürfe bleiben erhalten."
-
-msgid "Replace the saved Analysis Workspace from the other workbench?"
-msgstr "Den gespeicherten Analyse-Arbeitsbereich der anderen Werkbank ersetzen?"
 
 msgid "Changing engine settings will invalidate saved engine results. Continue?"
 msgstr "Änderungen der Engine-Einstellungen machen gespeicherte Engine-Ergebnisse ungültig. Fortfahren?"
@@ -1708,6 +1702,12 @@ msgstr "Der API Key aus dem Formular wird für diese Aktion verwendet und nicht 
 
 msgid "Game analysis"
 msgstr "Partienanalyse"
+
+msgid "Analysis"
+msgstr "Analyse"
+
+msgid "Current result"
+msgstr "Aktuelles Ergebnis"
 
 msgid "Analysis source"
 msgstr "Analysequelle"

@@ -36,6 +36,20 @@ _FOOLS_MATE_SETUP_FEN = (
     "rnbqkbnr/pppp1ppp/8/4p3/6P1/5P2/PPPPP2P/RNBQKBNR b KQkq g3 0 2"
 )
 _FORCED_CAPTURE_FEN = "7k/8/8/8/8/8/1q6/K7 w - - 0 1"
+_PGN_TWO_GAMES = '''[Event "One"]
+[White "Alice"]
+[Black "Bob"]
+[Result "1-0"]
+
+1. e4 e5 2. Nf3 Nc6 1-0
+
+[Event "Two"]
+[White "Carol"]
+[Black "Dave"]
+[Result "0-1"]
+
+1. d4 d5 0-1
+'''
 
 
 @pytest.fixture(scope="module")
@@ -876,7 +890,33 @@ def test_browser_restored_workspace_uses_the_canonical_full_fen(
     expect(page.locator("[data-analysis-result]")).to_be_visible()
 
 
-def test_browser_discarding_position_draft_preserves_the_legacy_game_draft(
+def test_browser_migrates_a_legacy_game_workspace_and_offers_resume(
+    browser_page: Page, live_analysis_url: str
+) -> None:
+    page = browser_page
+    page.goto(f"{live_analysis_url}/analysis?source=game")
+    page.wait_for_function(
+        "() => document.documentElement.dataset.gameWorkspaceReady === 'true'"
+    )
+    _seed_workspace(page, "game")
+    page.reload()
+    page.wait_for_function(
+        "() => document.documentElement.dataset.gameWorkspaceReady === 'true'"
+    )
+
+    expect(page.locator("#pgn")).to_have_value(
+        '[White "X"]\n[Black "Y"]\n\n1. e4 *'
+    )
+    expect(page.locator("[data-workspace-restore]")).to_be_visible()
+    expect(page.locator("[data-workspace-status]")).to_contain_text(
+        "Analysis rules changed"
+    )
+    unified = json.loads(_unified_workspace_record_text(page))
+    assert unified["drafts"]["game"]["pgn"].startswith('[White "X"]')
+    assert unified["current"] is None
+
+
+def test_browser_discarding_workspace_clears_legacy_and_unified_records(
     browser_page: Page, live_analysis_url: str
 ) -> None:
     page = browser_page
@@ -895,13 +935,158 @@ def test_browser_discarding_position_draft_preserves_the_legacy_game_draft(
     discard.click()
     expect(discard).to_be_hidden()
 
-    legacy = json.loads(_workspace_record_text(page))
-    assert legacy["kind"] == "game"
-    assert legacy["input"]["pgn"].startswith('[White "X"]')
+    assert json.loads(_workspace_record_text(page)) is None
+    assert json.loads(_unified_workspace_record_text(page)) is None
 
     page.reload()
     expect(page.locator("#analysis-fen")).to_have_value("")
     expect(page.locator("[data-analysis-result]")).to_be_hidden()
+
+
+def test_browser_old_game_url_opens_the_unified_workspace(
+    browser_page: Page, live_analysis_url: str
+) -> None:
+    page = browser_page
+    page.goto(f"{live_analysis_url}/tools/analysis/pgn")
+
+    expect(page).to_have_url(
+        f"{live_analysis_url}/analysis?source=game"
+    )
+    expect(page.get_by_role("heading", level=1)).to_have_text(
+        "PGN Game analysis"
+    )
+    expect(page.locator('[data-analysis-source-link="game"]')).to_have_attribute(
+        "aria-current", "page"
+    )
+
+
+def test_browser_game_validation_error_preserves_the_current_result(
+    browser_page: Page, live_analysis_url: str
+) -> None:
+    page = browser_page
+    fake_analysis = _single_ply_game_analysis()
+
+    def game_results(route) -> None:
+        route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps(fake_analysis),
+        )
+
+    page.route("**/tools/analysis/game/results", game_results)
+    page.goto(f"{live_analysis_url}/analysis?source=game")
+    page.locator("#pgn").fill(
+        '[Event "Valid"]\n[White "A"]\n[Black "B"]\n\n1. e4 *'
+    )
+    page.get_by_role("button", name="Parse PGN").click()
+    page.get_by_role("button", name="Open Game").click()
+    page.wait_for_load_state("load")
+    page.wait_for_selector("[data-game-root][data-game-ready='true']")
+    page.get_by_role("button", name="Start Game Analysis").click()
+    expect(page.locator("[data-game-status]")).to_contain_text(
+        "Analysis complete", timeout=30_000
+    )
+
+    page.locator("#pgn").fill("not a pgn")
+    page.get_by_role("button", name="Parse PGN").click()
+    page.wait_for_load_state("load")
+    expect(page.get_by_text("Invalid PGN")).to_be_visible()
+    expect(page.locator("[data-workspace-restore]")).to_be_visible()
+    unified = json.loads(_unified_workspace_record_text(page))
+    assert unified["current"]["source"] == "game"
+    assert unified["current"]["gameData"]["white"] == "A"
+    page.unroute("**/tools/analysis/game/results", game_results)
+
+
+def test_browser_source_switching_preserves_both_drafts(
+    browser_page: Page, live_analysis_url: str
+) -> None:
+    page = browser_page
+    engine_requests: list[str] = []
+
+    def track_engine_requests(request) -> None:
+        if "/static/vendor/stockfish/" in request.url:
+            engine_requests.append(request.url)
+
+    page.on("request", track_engine_requests)
+    page.goto(f"{live_analysis_url}/analysis?source=game")
+    page.locator("#pgn").fill('[White "Draft"]\n[Black "Game"]\n\n1. e4 *')
+    page.get_by_role("link", name="Position analysis").click()
+    expect(page).to_have_url(
+        f"{live_analysis_url}/analysis?source=position"
+    )
+    page.locator("#analysis-fen").fill(_START_FEN)
+    page.get_by_role("link", name="Game analysis").click()
+    expect(page).to_have_url(f"{live_analysis_url}/analysis?source=game")
+    expect(page.locator("#pgn")).to_have_value(
+        '[White "Draft"]\n[Black "Game"]\n\n1. e4 *'
+    )
+    page.get_by_role("link", name="Position analysis").click()
+    expect(page.locator("#analysis-fen")).to_have_value(_START_FEN)
+    assert engine_requests == []
+
+
+def test_browser_source_switching_preserves_the_selected_game(
+    browser_page: Page, live_analysis_url: str
+) -> None:
+    page = browser_page
+    page.goto(f"{live_analysis_url}/analysis?source=game")
+    page.locator("#pgn").fill(_PGN_TWO_GAMES)
+    page.get_by_role("button", name="Parse PGN").click()
+    page.locator("#game_index").select_option("1")
+    page.get_by_role("link", name="Position analysis").click()
+    expect(page).to_have_url(
+        f"{live_analysis_url}/analysis?source=position"
+    )
+    page.get_by_role("link", name="Game analysis").click()
+    expect(page).to_have_url(f"{live_analysis_url}/analysis?source=game")
+    page.get_by_role("button", name="Parse PGN").click()
+    expect(page.locator("#game_index")).to_have_value("1")
+
+
+def test_browser_game_result_becomes_stale_after_pgn_edit(
+    browser_page: Page, live_analysis_url: str
+) -> None:
+    page = browser_page
+    fake_analysis = _single_ply_game_analysis()
+
+    def game_results(route) -> None:
+        route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps(fake_analysis),
+        )
+
+    page.route("**/tools/analysis/game/results", game_results)
+    page.goto(f"{live_analysis_url}/analysis?source=game")
+    page.locator("#pgn").fill(
+        '[Event "Stale"]\n[White "A"]\n[Black "B"]\n\n1. e4 *'
+    )
+    page.get_by_role("button", name="Parse PGN").click()
+    page.get_by_role("button", name="Open Game").click()
+    page.wait_for_load_state("load")
+    page.wait_for_selector("[data-game-root][data-game-ready='true']")
+    expect(page).to_have_url(
+        f"{live_analysis_url}/analysis?source=game"
+    )
+    page.get_by_role("button", name="Start Game Analysis").click()
+    expect(page.locator("[data-game-status]")).to_contain_text(
+        "Analysis complete", timeout=30_000
+    )
+    expect(page.locator("[data-game-result-source]")).to_have_text(
+        "Game analysis"
+    )
+
+    page.locator("#pgn").fill(
+        '[Event "Stale"]\n[White "A"]\n[Black "B"]\n\n1. d4 *'
+    )
+    expect(page.locator("[data-game-stale]")).to_be_visible()
+    expect(page.locator("[data-game-result]")).to_be_visible()
+    expect(
+        page.locator("[data-game-explanation-generate]")
+    ).to_be_disabled()
+    expect(page.locator("[data-game-batch-preview]")).to_be_disabled()
+    page.unroute("**/tools/analysis/game/results", game_results)
 
 
 def test_browser_unified_workspace_labels_the_result_and_marks_it_stale(
@@ -1031,6 +1216,7 @@ def test_browser_restores_a_game_workspace_from_the_get_page(
     page.goto(f"{live_analysis_url}/tools/analysis/pgn")
     restore = page.locator("[data-workspace-restore]")
     expect(restore).to_be_visible()
+    expect(page.locator("[data-game-stale]")).to_be_hidden()
     with page.expect_navigation():
         page.locator("[data-workspace-restore-button]").click()
     expect(page.locator("[data-game-status]")).to_contain_text(
@@ -1284,69 +1470,58 @@ def test_browser_requires_confirmation_before_restart(
     assert any("Restart analysis" in message for message in dialogs)
 
 
-def test_browser_unified_position_preserves_a_game_draft_without_a_prompt(
+def test_browser_game_source_preserves_position_draft_without_prompt(
     browser, live_analysis_url: str
 ) -> None:
     context = browser.new_context(locale="en-US")
     page = context.new_page()
     page.set_default_timeout(30_000)
     dialogs: list[str] = []
-    accept = {"value": False}
 
-    def handle(dialog) -> None:
+    def accept_dialog(dialog) -> None:
         dialogs.append(dialog.message)
-        if accept["value"]:
-            dialog.accept()
-        else:
-            dialog.dismiss()
+        dialog.accept()
 
-    page.on("dialog", handle)
+    page.on("dialog", accept_dialog)
     try:
         page.goto(f"{live_analysis_url}/analysis")
-        _seed_workspace(page, "game")
-        page.reload()
-        page.locator("#analysis-fen").fill(_START_FEN)
-        page.get_by_role("button", name="Start analysis").click()
-        expect(page.locator("[data-analysis-status]")).to_contain_text(
-            "Analysis complete", timeout=30_000
+        page.wait_for_selector(
+            "[data-analysis-root][data-workspace-ready='true']"
         )
-        assert dialogs == []
-        workspace = json.loads(_unified_workspace_record_text(page))
-        assert workspace["drafts"]["game"]["pgn"].startswith('[White "X"]')
-        assert workspace["current"]["source"] == "position"
-
         _seed_workspace(page, "position")
+        page.reload()
+        page.wait_for_selector(
+            "[data-analysis-root][data-workspace-ready='true']"
+        )
+
         page.goto(f"{live_analysis_url}/tools/analysis/pgn")
+        expect(page).to_have_url(
+            f"{live_analysis_url}/analysis?source=game"
+        )
         page.locator("#pgn").fill('[White "A"]\n[Black "B"]\n\n1. e4 *')
         page.get_by_role("button", name="Parse PGN").click()
-        expect(page.locator("#game_index")).to_be_visible()
-        accept["value"] = False
-        with page.expect_event("dialog") as dismissed:
-            page.get_by_role("button", name="Open Game").click()
-        assert "other workbench" in dismissed.value.message
-        expect(page.locator("#game_index")).to_be_visible()
-        assert page.locator("[data-game-root]").count() == 0
-        accept["value"] = True
-        with page.expect_event("dialog") as accepted:
-            page.get_by_role("button", name="Open Game").click()
-        assert "other workbench" in accepted.value.message
+        page.get_by_role("button", name="Open Game").click()
         page.wait_for_load_state("load")
         page.wait_for_selector("[data-game-root][data-game-ready='true']")
+        assert dialogs == []
 
-        _seed_workspace(page, "position")
-        page.locator("#pgn").fill('[White "C"]\n[Black "D"]\n\n1. d4 *')
-        accept["value"] = False
-        before_url = page.url
-        with page.expect_event("dialog") as dismissed:
-            page.get_by_role("button", name="Open Game").click()
-        assert "other workbench" in dismissed.value.message
-        assert page.url == before_url
-        accept["value"] = True
-        with page.expect_event("dialog") as accepted:
-            page.get_by_role("button", name="Open Game").click()
-        assert "other workbench" in accepted.value.message
-        page.wait_for_load_state("load")
-        page.wait_for_selector("[data-game-root][data-game-ready='true']")
+        page.get_by_role("button", name="Start Game Analysis").click()
+        expect(page.locator("[data-game-status]")).to_contain_text(
+            "Analysis complete", timeout=30_000
+        )
+        workspace = json.loads(_unified_workspace_record_text(page))
+        assert workspace["drafts"]["position"]["fen"] == _START_FEN
+        assert workspace["current"]["source"] == "game"
+        page.get_by_role("link", name="Position analysis").click()
+        expect(page).to_have_url(
+            f"{live_analysis_url}/analysis?source=position"
+        )
+        expect(
+            page.locator('[data-source-current="game"]')
+        ).to_be_visible()
+        expect(
+            page.locator('[data-source-current="position"]')
+        ).to_be_hidden()
     finally:
         context.close()
 
@@ -1909,7 +2084,7 @@ def _workspace_record_text(page: Page) -> str:
             req.onerror = () => reject(req.error);
           });
           db.close();
-          return JSON.stringify(record);
+          return JSON.stringify(record || null);
         }"""
     )
 
@@ -1929,7 +2104,7 @@ def _unified_workspace_record_text(page: Page) -> str:
             req.onerror = () => reject(req.error);
           });
           db.close();
-          return JSON.stringify(record);
+          return JSON.stringify(record || null);
         }"""
     )
 
@@ -2381,7 +2556,7 @@ def test_browser_batches_key_ply_explanations_and_summary(
     _select_analysis_tab(page, "explanations")
     expect(page.locator("[data-game-explanation-output]")).to_be_hidden()
     expect(page.locator("[data-game-explanation-usage]")).to_have_text("")
-    workspace = _workspace_record_text(page)
+    workspace = _unified_workspace_record_text(page)
     assert "Overall" not in workspace
     assert "Key 1" not in workspace
 
@@ -3012,7 +3187,7 @@ def test_browser_openrouter_batches_and_summarizes_game_with_malformed_retry(
     assert "SECRET-MANUAL-REASONING" not in page.content()
     assert "SECRET-BATCH-REASONING" not in page.content()
     assert "SECRET-SUMMARY-REASONING" not in page.content()
-    workspace = _workspace_record_text(page)
+    workspace = _unified_workspace_record_text(page)
     for secret in (
         "SECRET-MANUAL-REASONING",
         "SECRET-BATCH-REASONING",
@@ -3463,7 +3638,7 @@ def test_browser_deepseek_batches_summarizes_and_restores_game(
         assert "max_completion_tokens" not in body
     assert "SECRET-DEEPSEEK-BATCH-REASONING" not in page.content()
     assert "SECRET-DEEPSEEK-SUMMARY-REASONING" not in page.content()
-    workspace = _workspace_record_text(page)
+    workspace = _unified_workspace_record_text(page)
     assert "SECRET-DEEPSEEK-BATCH-REASONING" not in workspace
     assert "SECRET-DEEPSEEK-SUMMARY-REASONING" not in workspace
     assert "DeepSeek game summary" in workspace
@@ -4114,7 +4289,7 @@ def test_browser_kimi_batches_and_summarizes_in_both_regions(
             assert "reasoning_effort" not in body
     assert "SECRET-KIMI-BATCH-REASONING" not in page.content()
     assert "SECRET-KIMI-SUMMARY-REASONING" not in page.content()
-    workspace = _workspace_record_text(page)
+    workspace = _unified_workspace_record_text(page)
     assert "SECRET-KIMI-BATCH-REASONING" not in workspace
     assert "SECRET-KIMI-SUMMARY-REASONING" not in workspace
     assert "Kimi game summary" in workspace
@@ -5007,7 +5182,7 @@ def test_browser_custom_batches_and_summarizes_game(
         assert "max_completion_tokens" not in body
     assert "SECRET-CUSTOM-BATCH-REASONING" not in page.content()
     assert "SECRET-CUSTOM-SUMMARY-REASONING" not in page.content()
-    workspace = _workspace_record_text(page)
+    workspace = _unified_workspace_record_text(page)
     assert "SECRET-CUSTOM-BATCH-REASONING" not in workspace
     assert "SECRET-CUSTOM-SUMMARY-REASONING" not in workspace
     assert "Custom game summary" in workspace
@@ -5061,7 +5236,9 @@ def test_browser_old_position_url_opens_the_unified_workspace(
     page = browser_page
     page.goto(f"{live_analysis_url}/tools/analysis")
 
-    expect(page).to_have_url(f"{live_analysis_url}/analysis")
+    expect(page).to_have_url(
+        f"{live_analysis_url}/analysis?source=position"
+    )
     expect(page.locator("[data-analysis-source-nav]")).to_be_visible()
     expect(page.locator('[data-analysis-source-nav] [aria-current="page"]')).to_have_text(
         re.compile(r"Position analysis")
@@ -5096,13 +5273,48 @@ def test_browser_position_mobile_keeps_the_result_board_first(
     )
 
 
+@pytest.mark.parametrize("language", ["en", "zh", "de"])
+def test_browser_localized_game_result_mobile_layout(
+    browser_page: Page, live_analysis_url: str, language: str
+) -> None:
+    page = browser_page
+    page.set_viewport_size({"width": 390, "height": 844})
+    fake_analysis = _single_ply_game_analysis()
+
+    def game_results(route) -> None:
+        route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps(fake_analysis),
+        )
+
+    page.route("**/tools/analysis/game/results", game_results)
+    page.goto(
+        f"{live_analysis_url}/lang/{language}"
+        "?next=/analysis%3Fsource%3Dgame"
+    )
+    page.locator("#pgn").fill('[White "A"]\n[Black "B"]\n\n1. e4 *')
+    page.locator('.pgn-form button[name="mode"][value="parse"]').click()
+    page.locator('.pgn-form button[name="mode"][value="open"]').click()
+    page.wait_for_load_state("load")
+    page.wait_for_selector("[data-game-root][data-game-ready='true']")
+    page.locator("[data-game-start]").click()
+    expect(page.locator("[data-game-moves] [data-ply='1']")).to_be_visible(
+        timeout=30_000
+    )
+    assert page.evaluate(
+        "() => document.documentElement.scrollWidth <= window.innerWidth + 1"
+    )
+    page.unroute("**/tools/analysis/game/results", game_results)
+
+
 @pytest.mark.parametrize("language", ["zh", "de"])
 def test_browser_localized_mobile_layout_has_no_overflow(
     browser_page: Page, live_analysis_url: str, language: str
 ) -> None:
     page = browser_page
     page.set_viewport_size({"width": 390, "height": 844})
-    for path in ("/analysis", "/settings", "/tools/analysis/pgn"):
+    for path in ("/analysis", "/settings", "/analysis?source=game"):
         page.goto(f"{live_analysis_url}/lang/{language}?next={path}")
         expect(page.get_by_role("heading", level=1)).to_have_count(1)
         assert page.evaluate(
@@ -5328,9 +5540,9 @@ def test_browser_engine_mid_run_fallback_preserves_completed_positions(
     page.locator("[data-game-moves] [data-ply='1']").click()
     expect(page.locator("[data-game-lines] .candidate-line")).to_have_count(3)
     expect(page.locator("[data-game-evaluation]")).not_to_be_empty()
-    workspace = json.loads(_workspace_record_text(page))
-    assert workspace["engine"]["mixed"] is True
-    assert workspace["engine"]["runtime"] == "single-threaded"
+    workspace = json.loads(_unified_workspace_record_text(page))
+    assert workspace["current"]["engine"]["mixed"] is True
+    assert workspace["current"]["engine"]["runtime"] == "single-threaded"
 
 
 def test_browser_engine_stops_after_repeated_init_failures(

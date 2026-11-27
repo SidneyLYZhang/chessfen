@@ -33,6 +33,41 @@ def _analysis_post(
     )
 
 
+def test_unified_game_source_and_old_game_url(
+    client: TestClient,
+) -> None:
+    canonical = client.get(
+        "/analysis?source=game", headers=_EN
+    )
+    old = client.get(
+        "/tools/analysis/pgn", headers=_EN, follow_redirects=False
+    )
+
+    assert canonical.status_code == 200
+    assert "<h1>PGN Game analysis</h1>" in canonical.text
+    assert (
+        'data-analysis-source-link="game" aria-current="page"'
+        in canonical.text
+    )
+    assert 'action="/analysis?source=game"' in canonical.text
+    assert old.status_code == 307
+    assert old.headers["location"] == "/analysis?source=game"
+
+    parsed = client.post(
+        "/analysis",
+        data={
+            "source": "game",
+            "pgn": _PGN_TWO_GAMES,
+            "mode": "parse",
+        },
+        headers={**_EN, **_ORIGIN},
+    )
+    assert parsed.status_code == 200
+    assert "PGN Game analysis" in parsed.text
+    assert 'id="game_index"' in parsed.text
+    assert "<h1>Position analysis</h1>" not in parsed.text
+
+
 def test_analysis_workbench_is_localized_and_uses_scoped_assets(
     client: TestClient,
 ) -> None:
@@ -107,10 +142,14 @@ def test_unified_analysis_route_replaces_the_old_position_url(
     assert canonical.status_code == 200
     assert "data-analysis-source-nav" in canonical.text
     assert 'href="/analysis" aria-current="page"' in canonical.text
+    assert (
+        'data-analysis-source-link="position" aria-current="page"'
+        in canonical.text
+    )
     assert "data-analysis-result-source" in canonical.text
     assert "data-analysis-stale" in canonical.text
     assert old.status_code == 307
-    assert old.headers["location"] == "/analysis"
+    assert old.headers["location"] == "/analysis?source=position"
 
 
 def test_existing_fen_and_pgn_tools_link_to_analysis(
