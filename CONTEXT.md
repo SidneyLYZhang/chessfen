@@ -39,7 +39,7 @@ _Avoid_: "game file" (ambiguous)
 ## Analysis
 
 **Analysis**:
-The assessment of one Game's Mainline or one Position, comprising engine-backed evaluations, Move Assessments, Candidate Lines, and optional Explanations.
+The assessment of one Game's Mainline or one Position, comprising engine-backed Evaluations, WDL distributions, Move Assessments, Candidate Lines, Turning Points, and optional Explanations.
 _Avoid_: "recognition", "rendering", unqualified "review"
 
 **Game Analysis**:
@@ -54,16 +54,32 @@ _Avoid_: "last-move analysis" from a Full FEN alone
 An engine's centipawn or mate score for a Position, normalized to White's perspective: positive favors White and negative favors Black. Mate scores remain distinct from centipawn scores.
 _Avoid_: unqualified "score", side-to-move sign conventions, "advantage" without naming the favored side
 
+**Win-Draw-Loss (WDL)**:
+The engine's estimated probabilities of Win, Draw, and Loss for the side to move. Native WDL and WDL estimated from Evaluation during fallback remain distinguishable.
+_Avoid_: treating win probability alone as the full result distribution, mixing side-to-move perspectives
+
 **Move Assessment**:
-The deterministic quality classification of an actual Ply by comparing its Evaluation with the best available alternative from the same Position.
-_Avoid_: "LLM rating", "opinion"
+The deterministic quality classification of an actual Ply by comparing its post-move WDL with the best available alternative from the same Position. Its primary classes are `Normal`, `Inaccuracy`, `Mistake`, and `Blunder`; `Best` is a separate tag.
+_Avoid_: "LLM rating", "opinion", using CPL bands as the primary classification
 
 **Move quality**:
-The canonical Move Assessment labels: `Best`, `Excellent`, `Good`, `Inaccuracy`, `Mistake`, `Blunder`, and `Forced` when only one legal Ply exists.
-_Avoid_: unqualified "good move" or "bad move", "brilliant", "book"
+The canonical Move Assessment classes: `Normal`, `Inaccuracy`, `Mistake`, and `Blunder`. Normal is the default unlabelled state. `Best` identifies an actual Ply equal to the engine's best candidate and does not replace the primary class.
+_Avoid_: unqualified "good move" or "bad move", "Excellent" or "Good" as parallel primary classes
+
+**Great**:
+An optional Game Analysis tag for a Best Ply whose second-ranked Candidate Line loses at least ten percentage points of win probability relative to the best line.
+_Avoid_: "unique best" without a measured gap, treating Great as a primary Move Assessment class
+
+**Miss**:
+An optional Game Analysis tag for an actual Ply that follows an opponent Mistake or Blunder but itself loses at least ten percentage points of win probability.
+_Avoid_: applying Miss to a standalone Position without predecessor history, treating Miss as a primary Move Assessment class
+
+**Win-rate loss**:
+The non-negative difference, in percentage points, between the mover's win probability after the best alternative and after the actual Ply.
+_Avoid_: centipawn loss, raw Evaluation difference without normalizing perspective
 
 **Centipawn Loss (CPL)**:
-The non-negative centipawn difference between the best alternative and the actual Ply from the mover's perspective; mate scores require a separate mate-aware comparison.
+The non-negative centipawn difference between the best alternative and the actual Ply from the mover's perspective; mate scores require a separate mate-aware comparison. CPL remains a diagnostic metric, not the primary Move Assessment threshold.
 _Avoid_: raw Evaluation difference without normalizing perspective
 
 **Candidate Line**:
@@ -79,16 +95,16 @@ The Visitor-selected number of Candidate Lines requested for each analyzed Posit
 _Avoid_: "depth", "number of moves"
 
 **Key Ply**:
-A Ply selected for an automatically generated Explanation because of its Move quality, comparative importance, or a significant Evaluation change.
-_Avoid_: "interesting move" without selection criteria
+A Ply that is either a Mistake, a Blunder, or a Light, Significant, or Decisive Turning Point. Key Ply is a navigation and Explanation selection concept, not an additional Move Assessment class.
+_Avoid_: "interesting move" without selection criteria, treating every Key Ply as a Turning Point
 
 **Turning Point**:
-A Ply at which the Evaluation changes significantly or a forced mate appears or disappears.
-_Avoid_: unqualified "critical position", "mistake" (Move quality is a separate classification)
+A Ply whose before-and-after WDL distribution and Evaluation change satisfy defined thresholds, or whose mate status changes. Its levels are `Non-turning`, `Light`, `Significant`, and `Decisive`; it is independent of Move quality.
+_Avoid_: unqualified "critical position", "mistake", using a Key Ply heuristic as the sole Turning Point rule
 
 **Explanation**:
-LLM-generated natural-language interpretation grounded in Evaluations, Candidate Lines, and structured Position facts; it does not determine Move quality.
-_Avoid_: "analysis" when distinguishing generated prose from engine results
+Optional LLM-generated natural-language interpretation grounded in Evaluations, WDL, Candidate Lines, and structured Position facts; it does not determine Move quality. A detailed Explanation must explain why the best candidate is strong and, when the actual Ply differs, what the actual Ply missed.
+_Avoid_: "analysis" when distinguishing generated prose from engine results, ungrounded tactical claims
 
 **LLM Profile**:
 The Visitor's currently active third-party provider, region where applicable, model, reasoning preferences, and Explanation language and audience settings.
@@ -115,8 +131,12 @@ An unknown OpenAI-compatible endpoint configured by the Visitor, whose Reasoning
 _Avoid_: treating "OpenAI-compatible" as proof of a Reasoning contract
 
 **Analysis Workspace**:
-The Visitor's current resumable analysis input and results, retained locally until replaced or cleared.
-_Avoid_: "account", "cloud project", "history"
+The Visitor's current resumable analysis workspace, retained locally until replaced or cleared. It preserves separate Game and Position input drafts but exposes only one current Analysis result; editing a draft marks any mismatched result Stale.
+_Avoid_: "account", "cloud project", "history", treating two input drafts as two simultaneous result sets
+
+**Stale Analysis**:
+A previously generated Analysis whose source input or analysis configuration no longer matches the current draft. It remains readable for reference but cannot produce new Explanations until recomputed.
+_Avoid_: "current result", silently presenting stale classifications as valid
 
 **Mixed runtime**:
 An Analysis Workspace containing results produced partly by multithreaded and partly by single-threaded Stockfish after a mid-run fallback.

@@ -2398,6 +2398,66 @@ html:has(body.v2) {
 
 /* Position analysis ----------------------------------------------------------- */
 
+.v2 .analysis-source-nav {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: var(--space-6) 0 var(--space-5);
+  border: 1px solid var(--ink-1);
+  background: var(--paper-warm);
+}
+
+.v2 .analysis-source-nav a {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+  border-right: 1px solid var(--line-soft);
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  text-decoration: none;
+}
+
+.v2 .analysis-source-nav a:last-child {
+  border-right: 0;
+}
+
+.v2 .analysis-source-nav a:hover {
+  background: var(--paper-1);
+  color: var(--ink-1);
+}
+
+.v2 .analysis-source-nav a[aria-current="page"] {
+  background: var(--ink-1);
+  color: var(--paper-warm);
+}
+
+.v2 .analysis-source-index {
+  font-size: var(--text-2xs);
+  letter-spacing: 0.12em;
+  opacity: 0.65;
+}
+
+.v2 .analysis-stale {
+  padding: var(--space-3) var(--space-4);
+  border-left: 2px solid var(--error-1);
+  background: var(--paper-warm);
+  color: var(--ink-1);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+}
+
+.v2 .analysis-result-source {
+  width: fit-content;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--line-soft);
+  color: var(--ink-3);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
 .v2 .analysis-workspace [hidden] {
   display: none !important;
 }
@@ -2585,6 +2645,11 @@ html:has(body.v2) {
 }
 
 @media (max-width: 700px) {
+  .v2 .analysis-source-nav a {
+    padding: var(--space-3) var(--space-4);
+    font-size: var(--text-xs);
+  }
+
   .v2 .analysis-telemetry {
     grid-template-columns: minmax(0, 1fr);
   }

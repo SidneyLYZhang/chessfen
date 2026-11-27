@@ -5,7 +5,7 @@ from urllib.parse import urlsplit
 
 import chess
 from fastapi import APIRouter, File, Form, Request, UploadFile
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from chessfen.analysis import (
@@ -42,6 +42,7 @@ from chessfen.pgn import (
 from chessfen.templating import render_response
 
 router = APIRouter(prefix="/tools")
+page_router = APIRouter()
 
 
 class FenRequest(BaseModel):
@@ -242,9 +243,14 @@ def _analysis_page_response(
     )
 
 
-@router.get("/analysis")
+@page_router.get("/analysis")
 def analysis_page(request: Request) -> HTMLResponse:
     return _analysis_page_response(request, "analysis.html")
+
+
+@router.get("/analysis")
+def legacy_analysis_page() -> RedirectResponse:
+    return RedirectResponse("/analysis", status_code=307)
 
 
 def _decode_pgn_bytes(raw: bytes) -> str:

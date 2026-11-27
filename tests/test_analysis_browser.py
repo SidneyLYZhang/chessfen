@@ -24,6 +24,12 @@ from chessfen.app import create_app
 from chessfen.settings import Settings
 
 _START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+_NONCANONICAL_START_FEN = (
+    "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1"
+)
+_CANONICAL_START_FEN = (
+    "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1"
+)
 _AFTER_E4_FEN = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1"
 _CHECKMATE_FEN = "rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq - 1 3"
 _FOOLS_MATE_SETUP_FEN = (
@@ -292,7 +298,7 @@ def test_real_browser_engine_analyzes_cancels_and_restarts(
             else None
         ),
     )
-    page.goto(f"{live_analysis_url}/tools/analysis")
+    page.goto(f"{live_analysis_url}/analysis")
 
     expect(page.get_by_role("heading", level=1)).to_have_text(
         "Position analysis"
@@ -328,7 +334,7 @@ def test_browser_names_the_mating_side_for_a_mate_evaluation(
     browser_page: Page, live_analysis_url: str
 ) -> None:
     page = browser_page
-    page.goto(f"{live_analysis_url}/tools/analysis")
+    page.goto(f"{live_analysis_url}/analysis")
 
     def mate_lines(route) -> None:
         route.fulfill(
@@ -370,7 +376,7 @@ def test_browser_labels_a_mate_loss_without_a_fake_centipawn_value(
     browser_page: Page, live_analysis_url: str
 ) -> None:
     page = browser_page
-    page.goto(f"{live_analysis_url}/tools/analysis")
+    page.goto(f"{live_analysis_url}/analysis")
 
     def mate_loss_assessment(route) -> None:
         line = {
@@ -437,7 +443,7 @@ def test_browser_reports_an_engine_start_failure(
     browser_page: Page, live_analysis_url: str
 ) -> None:
     page = browser_page
-    page.goto(f"{live_analysis_url}/tools/analysis")
+    page.goto(f"{live_analysis_url}/analysis")
 
     def fail_engine(route) -> None:
         route.abort()
@@ -461,7 +467,7 @@ def test_browser_assesses_an_actual_move_and_shows_its_facts(
     browser_page: Page, live_analysis_url: str
 ) -> None:
     page = browser_page
-    page.goto(f"{live_analysis_url}/tools/analysis")
+    page.goto(f"{live_analysis_url}/analysis")
     page.locator("#analysis-fen").fill(_START_FEN)
     page.locator("#analysis-move").fill("e4")
     page.get_by_role("button", name="Start analysis").click()
@@ -491,7 +497,7 @@ def test_browser_shows_terminal_outcome_for_an_actual_move(
     browser_page: Page, live_analysis_url: str
 ) -> None:
     page = browser_page
-    page.goto(f"{live_analysis_url}/tools/analysis")
+    page.goto(f"{live_analysis_url}/analysis")
     page.locator("#analysis-fen").fill(_FOOLS_MATE_SETUP_FEN)
     page.locator("#analysis-move").fill("Qh4#")
     page.get_by_role("button", name="Start analysis").click()
@@ -514,7 +520,7 @@ def test_browser_marks_a_forced_actual_move(
     browser_page: Page, live_analysis_url: str
 ) -> None:
     page = browser_page
-    page.goto(f"{live_analysis_url}/tools/analysis")
+    page.goto(f"{live_analysis_url}/analysis")
     page.locator("#analysis-fen").fill(_FORCED_CAPTURE_FEN)
     page.locator("#analysis-move").fill("Kxb2")
     page.get_by_role("button", name="Start analysis").click()
@@ -534,7 +540,7 @@ def test_browser_reports_an_illegal_actual_move_as_a_field_error(
     browser_page: Page, live_analysis_url: str
 ) -> None:
     page = browser_page
-    page.goto(f"{live_analysis_url}/tools/analysis")
+    page.goto(f"{live_analysis_url}/analysis")
     page.locator("#analysis-fen").fill(_START_FEN)
     page.locator("#analysis-move").fill("e5")
     page.get_by_role("button", name="Start analysis").click()
@@ -552,7 +558,7 @@ def test_browser_steps_through_candidate_lines_without_mutating_input(
     browser_page: Page, live_analysis_url: str
 ) -> None:
     page = browser_page
-    page.goto(f"{live_analysis_url}/tools/analysis")
+    page.goto(f"{live_analysis_url}/analysis")
     page.locator("#analysis-fen").fill(_START_FEN)
     page.get_by_role("button", name="Start analysis").click()
     expect(page.locator("[data-analysis-status]")).to_contain_text(
@@ -609,7 +615,7 @@ def test_browser_restart_during_search_does_not_reuse_the_old_job(
     browser_page: Page, live_analysis_url: str
 ) -> None:
     page = browser_page
-    page.goto(f"{live_analysis_url}/tools/analysis")
+    page.goto(f"{live_analysis_url}/analysis")
     page.locator("#analysis-fen").fill(_START_FEN)
     page.get_by_role("button", name="Start analysis").click()
 
@@ -626,7 +632,7 @@ def test_browser_shows_terminal_result_without_candidate_lines(
     browser_page: Page, live_analysis_url: str
 ) -> None:
     page = browser_page
-    page.goto(f"{live_analysis_url}/tools/analysis")
+    page.goto(f"{live_analysis_url}/analysis")
     page.locator("#analysis-fen").fill(_CHECKMATE_FEN)
     page.get_by_role("button", name="Start analysis").click()
 
@@ -639,12 +645,19 @@ def test_browser_shows_terminal_result_without_candidate_lines(
     expect(page.locator("[data-candidate-line]")).to_have_count(0)
     expect(page.get_by_role("button", name="Restart")).to_be_disabled()
 
+    page.reload()
+    expect(page.locator("[data-analysis-terminal]")).to_have_text(
+        "Checkmate — Black wins."
+    )
+    page.locator("#analysis-fen").fill(_START_FEN)
+    expect(page.locator("[data-analysis-stale]")).to_be_visible()
+
 
 def test_browser_reports_placement_only_before_starting_engine(
     browser_page: Page, live_analysis_url: str
 ) -> None:
     page = browser_page
-    page.goto(f"{live_analysis_url}/tools/analysis")
+    page.goto(f"{live_analysis_url}/analysis")
     page.locator("#analysis-fen").fill("8/8/8/8/8/8/4K3/7k")
     page.get_by_role("button", name="Start analysis").click()
 
@@ -773,7 +786,7 @@ def test_browser_applies_local_multipv_preset_and_resource_settings(
     browser_page: Page, live_analysis_url: str
 ) -> None:
     page = browser_page
-    page.goto(f"{live_analysis_url}/tools/analysis")
+    page.goto(f"{live_analysis_url}/analysis")
     page.evaluate("window.chessfenUiMarker = 42")
     page.locator("[data-setting-multipv]").select_option("1")
     page.locator("[data-setting-preset]").select_option("fast")
@@ -807,7 +820,7 @@ def test_browser_restores_a_position_workspace_after_reload_and_new_page(
     browser_page: Page, live_analysis_url: str
 ) -> None:
     page = browser_page
-    page.goto(f"{live_analysis_url}/tools/analysis")
+    page.goto(f"{live_analysis_url}/analysis")
     page.locator("#analysis-fen").fill(_START_FEN)
     page.locator("#analysis-move").fill("e4")
     page.get_by_role("button", name="Start analysis").click()
@@ -825,7 +838,7 @@ def test_browser_restores_a_position_workspace_after_reload_and_new_page(
 
     second_page = page.context.new_page()
     second_page.set_default_timeout(30_000)
-    second_page.goto(f"{live_analysis_url}/tools/analysis")
+    second_page.goto(f"{live_analysis_url}/analysis")
     expect(second_page.locator("[data-analysis-status]")).to_contain_text(
         "Restored from the local Analysis Workspace."
     )
@@ -841,6 +854,161 @@ def test_browser_restores_a_position_workspace_after_reload_and_new_page(
         "Enter a Full FEN to begin."
     )
     expect(page.locator("[data-analysis-result]")).to_be_hidden()
+
+
+def test_browser_restored_workspace_uses_the_canonical_full_fen(
+    browser_page: Page, live_analysis_url: str
+) -> None:
+    page = browser_page
+    page.goto(f"{live_analysis_url}/analysis")
+    page.locator("#analysis-fen").fill(_NONCANONICAL_START_FEN)
+    page.get_by_role("button", name="Start analysis").click()
+    expect(page.locator("[data-analysis-status]")).to_contain_text(
+        "Analysis complete", timeout=30_000
+    )
+
+    page.reload()
+    expect(page.locator("[data-analysis-status]")).to_contain_text(
+        "Restored from the local Analysis Workspace."
+    )
+    expect(page.locator("#analysis-fen")).to_have_value(_CANONICAL_START_FEN)
+    expect(page.locator("[data-analysis-stale]")).to_be_hidden()
+    expect(page.locator("[data-analysis-result]")).to_be_visible()
+
+
+def test_browser_discarding_position_draft_preserves_the_legacy_game_draft(
+    browser_page: Page, live_analysis_url: str
+) -> None:
+    page = browser_page
+    page.goto(f"{live_analysis_url}/analysis")
+    page.wait_for_selector(
+        "[data-analysis-root][data-workspace-ready='true']"
+    )
+    _seed_workspace(page, "game")
+    page.reload()
+    page.wait_for_selector(
+        "[data-analysis-root][data-workspace-ready='true']"
+    )
+    page.locator("#analysis-fen").fill(_START_FEN)
+    discard = page.locator("[data-workspace-discard]")
+    expect(discard).to_be_visible()
+    discard.click()
+    expect(discard).to_be_hidden()
+
+    legacy = json.loads(_workspace_record_text(page))
+    assert legacy["kind"] == "game"
+    assert legacy["input"]["pgn"].startswith('[White "X"]')
+
+    page.reload()
+    expect(page.locator("#analysis-fen")).to_have_value("")
+    expect(page.locator("[data-analysis-result]")).to_be_hidden()
+
+
+def test_browser_unified_workspace_labels_the_result_and_marks_it_stale(
+    browser_page: Page, live_analysis_url: str
+) -> None:
+    page = browser_page
+    page.goto(f"{live_analysis_url}/analysis")
+    expect(page.locator("[data-analysis-source-nav]")).to_be_visible()
+    page.locator("#analysis-fen").fill(_START_FEN)
+    page.get_by_role("button", name="Start analysis").click()
+    expect(page.locator("[data-analysis-status]")).to_contain_text(
+        "Analysis complete", timeout=30_000
+    )
+    expect(page.locator("[data-analysis-result-source]")).to_have_text(
+        "Position analysis"
+    )
+
+    page.locator("#analysis-fen").fill(_AFTER_E4_FEN)
+    stale = page.locator("[data-analysis-stale]")
+    expect(stale).to_be_visible()
+    expect(stale).to_contain_text("Stale")
+    expect(page.locator("[data-analysis-result]")).to_be_visible()
+    expect(page.locator("[data-explanation-generate]")).to_be_disabled()
+    expect(page.locator("[data-position-summary-preview]")).to_be_disabled()
+
+    page.locator("#analysis-fen").fill("not a position")
+    page.get_by_role("button", name="Start analysis").click()
+    expect(page.locator("[data-analysis-error]")).to_have_text("Invalid FEN.")
+    expect(page.locator("[data-analysis-result]")).to_be_visible()
+    expect(stale).to_be_visible()
+
+    page.locator("#analysis-fen").fill(_START_FEN)
+    expect(stale).to_be_hidden()
+    expect(page.locator("[data-explanation-generate]")).to_be_enabled()
+    expect(page.locator("[data-position-summary-preview]")).to_be_enabled()
+
+
+def test_browser_migrates_a_legacy_position_workspace_without_reusing_results(
+    browser_page: Page, live_analysis_url: str
+) -> None:
+    page = browser_page
+    page.goto(f"{live_analysis_url}/analysis")
+    page.wait_for_selector(
+        "[data-analysis-root][data-workspace-ready='true']"
+    )
+    page.evaluate(
+        """async (fen) => {
+          const open = indexedDB.open("chessfen-analysis", 1);
+          const db = await new Promise((resolve, reject) => {
+            open.onsuccess = () => resolve(open.result);
+            open.onerror = () => reject(open.error);
+          });
+          await new Promise((resolve, reject) => {
+            const tx = db.transaction("workspaces", "readwrite");
+            tx.objectStore("workspaces").put({
+              id: "current",
+              version: 1,
+              kind: "position",
+              input: { fen, move: "e4" },
+              settings: { preset: "fast", multipv: 2, resource: "lite" },
+              presentation: { language: "en", audience: "club" },
+              status: "complete",
+              result: { position: {}, lines: [], assessment: null }
+            });
+            tx.oncomplete = resolve;
+            tx.onerror = () => reject(tx.error);
+          });
+          db.close();
+          localStorage.setItem("chessfen.analysis.workspace.active", "1");
+        }""",
+        _START_FEN,
+    )
+    page.reload()
+
+    expect(page.locator("#analysis-fen")).to_have_value(_START_FEN)
+    expect(page.locator("#analysis-move")).to_have_value("e4")
+    expect(page.locator("[data-setting-preset]")).to_have_value("fast")
+    expect(page.locator("[data-setting-multipv]")).to_have_value("2")
+    expect(page.locator("[data-setting-resource]")).to_have_value("lite")
+    expect(page.locator("[data-analysis-status]")).to_contain_text(
+        "Analysis rules changed"
+    )
+    expect(page.locator("[data-analysis-result]")).to_be_hidden()
+    migrated = page.evaluate(
+        """async () => {
+          const open = indexedDB.open("chessfen-analysis", 1);
+          const db = await new Promise((resolve, reject) => {
+            open.onsuccess = () => resolve(open.result);
+            open.onerror = () => reject(open.error);
+          });
+          const read = (key) => new Promise((resolve, reject) => {
+            const tx = db.transaction("workspaces", "readonly");
+            const request = tx.objectStore("workspaces").get(key);
+            request.onsuccess = () => resolve(request.result || null);
+            request.onerror = () => reject(request.error);
+          });
+          const unified = await read("unified-current");
+          const legacy = await read("current");
+          db.close();
+          return { unified, legacy };
+        }"""
+    )
+    assert migrated["legacy"] is None
+    assert migrated["unified"]["version"] == 2
+    assert migrated["unified"]["drafts"]["position"]["fen"] == _START_FEN
+    assert migrated["unified"]["drafts"]["game"] == {"pgn": "", "gameIndex": ""}
+    assert migrated["unified"]["current"] is None
 
 
 def test_browser_restores_a_game_workspace_from_the_get_page(
@@ -925,7 +1093,7 @@ def test_browser_reports_storage_failure_and_still_exports(
     browser_page: Page, live_analysis_url: str
 ) -> None:
     page = browser_page
-    page.goto(f"{live_analysis_url}/tools/analysis")
+    page.goto(f"{live_analysis_url}/analysis")
     page.evaluate(
         """() => {
           IDBObjectStore.prototype.put = function () {
@@ -956,7 +1124,7 @@ def test_browser_reports_a_corrupt_workspace_without_breaking_analysis(
     browser_page: Page, live_analysis_url: str
 ) -> None:
     page = browser_page
-    page.goto(f"{live_analysis_url}/tools/analysis")
+    page.goto(f"{live_analysis_url}/analysis")
     page.evaluate(
         """async () => {
           const open = indexedDB.open("chessfen-analysis", 1);
@@ -988,7 +1156,7 @@ def test_browser_invalidates_engine_results_after_settings_change(
     browser_page: Page, live_analysis_url: str
 ) -> None:
     page = browser_page
-    page.goto(f"{live_analysis_url}/tools/analysis")
+    page.goto(f"{live_analysis_url}/analysis")
     page.locator("#analysis-fen").fill(_START_FEN)
     page.get_by_role("button", name="Start analysis").click()
     expect(page.locator("[data-analysis-status]")).to_contain_text(
@@ -1044,7 +1212,7 @@ def test_browser_applies_engine_settings_without_page_reload(
     browser_page: Page, live_analysis_url: str
 ) -> None:
     page = browser_page
-    page.goto(f"{live_analysis_url}/tools/analysis")
+    page.goto(f"{live_analysis_url}/analysis")
     page.locator("#analysis-fen").fill(_START_FEN)
     page.get_by_role("button", name="Start analysis").click()
     expect(page.locator("[data-analysis-status]")).to_contain_text(
@@ -1103,7 +1271,7 @@ def test_browser_requires_confirmation_before_restart(
     page = browser_page
     dialogs: list[str] = []
     page.on("dialog", lambda dialog: dialogs.append(dialog.message))
-    page.goto(f"{live_analysis_url}/tools/analysis")
+    page.goto(f"{live_analysis_url}/analysis")
     page.locator("#analysis-fen").fill(_START_FEN)
     page.get_by_role("button", name="Start analysis").click()
     expect(page.locator("[data-analysis-status]")).to_contain_text(
@@ -1116,7 +1284,7 @@ def test_browser_requires_confirmation_before_restart(
     assert any("Restart analysis" in message for message in dialogs)
 
 
-def test_browser_confirms_cross_kind_workspace_replacement(
+def test_browser_unified_position_preserves_a_game_draft_without_a_prompt(
     browser, live_analysis_url: str
 ) -> None:
     context = browser.new_context(locale="en-US")
@@ -1134,29 +1302,24 @@ def test_browser_confirms_cross_kind_workspace_replacement(
 
     page.on("dialog", handle)
     try:
-        page.goto(f"{live_analysis_url}/tools/analysis")
+        page.goto(f"{live_analysis_url}/analysis")
         _seed_workspace(page, "game")
+        page.reload()
         page.locator("#analysis-fen").fill(_START_FEN)
-        with page.expect_event("dialog") as dismissed:
-            page.get_by_role("button", name="Start analysis").click()
-        assert "other workbench" in dismissed.value.message
-        expect(page.locator("[data-analysis-status]")).to_have_text(
-            "Enter a Full FEN to begin."
-        )
-        accept["value"] = True
-        with page.expect_event("dialog") as accepted:
-            page.get_by_role("button", name="Start analysis").click()
-        assert "other workbench" in accepted.value.message
+        page.get_by_role("button", name="Start analysis").click()
         expect(page.locator("[data-analysis-status]")).to_contain_text(
             "Analysis complete", timeout=30_000
         )
+        assert dialogs == []
+        workspace = json.loads(_unified_workspace_record_text(page))
+        assert workspace["drafts"]["game"]["pgn"].startswith('[White "X"]')
+        assert workspace["current"]["source"] == "position"
 
         _seed_workspace(page, "position")
         page.goto(f"{live_analysis_url}/tools/analysis/pgn")
         page.locator("#pgn").fill('[White "A"]\n[Black "B"]\n\n1. e4 *')
         page.get_by_role("button", name="Parse PGN").click()
         expect(page.locator("#game_index")).to_be_visible()
-        assert len(dialogs) == 2
         accept["value"] = False
         with page.expect_event("dialog") as dismissed:
             page.get_by_role("button", name="Open Game").click()
@@ -1227,7 +1390,7 @@ def test_browser_hides_credential_features_in_an_insecure_context(
         expect(page.locator("[data-llm-provider]")).to_be_disabled()
         expect(page.get_by_role("button", name="Save LLM Profile")).to_be_disabled()
 
-        page.goto(f"{live_analysis_url}/tools/analysis")
+        page.goto(f"{live_analysis_url}/analysis")
         assert page.evaluate("() => window.isSecureContext") is False
         page.locator("#analysis-fen").fill(_START_FEN)
         page.get_by_role("button", name="Start analysis").click()
@@ -1451,7 +1614,7 @@ def test_browser_secures_profile_and_generates_grounded_explanation(
     page.get_by_role("button", name="Unlock").click()
     expect(page.locator("[data-llm-status]")).to_contain_text("unlocked")
 
-    page.goto(f"{live_analysis_url}/tools/analysis")
+    page.goto(f"{live_analysis_url}/analysis")
     expect(page.locator("[data-llm-config-summary]")).to_have_text(
         "openai · gpt-5 · en/club"
     )
@@ -1474,7 +1637,7 @@ def test_browser_secures_profile_and_generates_grounded_explanation(
     assert request_body["max_completion_tokens"] == 16384
     assert request_body["response_format"] == {"type": "json_object"}
     assert "SECRET-RAW-REASONING" not in page.content()
-    workspace = _workspace_record_text(page)
+    workspace = _unified_workspace_record_text(page)
     assert "SECRET-RAW-REASONING" not in workspace
     assert "sk-test-secret-value" not in workspace
 
@@ -1536,7 +1699,7 @@ def test_browser_retries_a_malformed_position_explanation_once(
 
     page.route("https://api.openai.test/**", provider)
     _configure_mock_profile(page, live_analysis_url)
-    page.goto(f"{live_analysis_url}/tools/analysis")
+    page.goto(f"{live_analysis_url}/analysis")
     page.locator("#analysis-fen").fill(_START_FEN)
     page.get_by_role("button", name="Start analysis").click()
     expect(page.locator("[data-analysis-status]")).to_contain_text(
@@ -1742,6 +1905,26 @@ def _workspace_record_text(page: Page) -> str:
           const record = await new Promise((resolve, reject) => {
             const tx = db.transaction("workspaces", "readonly");
             const req = tx.objectStore("workspaces").get("current");
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+          });
+          db.close();
+          return JSON.stringify(record);
+        }"""
+    )
+
+
+def _unified_workspace_record_text(page: Page) -> str:
+    return page.evaluate(
+        """async () => {
+          const open = indexedDB.open("chessfen-analysis", 1);
+          const db = await new Promise((resolve, reject) => {
+            open.onsuccess = () => resolve(open.result);
+            open.onerror = () => reject(open.error);
+          });
+          const record = await new Promise((resolve, reject) => {
+            const tx = db.transaction("workspaces", "readonly");
+            const req = tx.objectStore("workspaces").get("unified-current");
             req.onsuccess = () => resolve(req.result);
             req.onerror = () => reject(req.error);
           });
@@ -2249,7 +2432,7 @@ def test_browser_generates_a_position_overall_summary(
 
     page.route("https://api.openai.test/**", provider)
     _configure_mock_profile(page, live_analysis_url)
-    page.goto(f"{live_analysis_url}/tools/analysis")
+    page.goto(f"{live_analysis_url}/analysis")
     page.locator("#analysis-fen").fill(_START_FEN)
     page.get_by_role("button", name="Start analysis").click()
     expect(page.locator("[data-analysis-status]")).to_contain_text(
@@ -2412,7 +2595,7 @@ def test_browser_openrouter_requires_reasoning_capabilities_and_routes_directly(
     page.get_by_role("button", name="Save LLM Profile").click()
     expect(page.locator("[data-llm-status]")).to_contain_text("saved locally")
 
-    page.goto(f"{live_analysis_url}/tools/analysis")
+    page.goto(f"{live_analysis_url}/analysis")
     page.locator("#analysis-fen").fill(_START_FEN)
     page.get_by_role("button", name="Start analysis").click()
     expect(page.locator("[data-analysis-status]")).to_contain_text(
@@ -2467,7 +2650,7 @@ def test_browser_openrouter_requires_reasoning_capabilities_and_routes_directly(
     assert "SECRET-OPENROUTER-REASONING" not in page.content()
     local_storage = page.evaluate("() => JSON.stringify(localStorage)")
     assert "SECRET-OPENROUTER-REASONING" not in local_storage
-    workspace = _workspace_record_text(page)
+    workspace = _unified_workspace_record_text(page)
     assert "SECRET-OPENROUTER-REASONING" not in workspace
     assert "OpenRouter summary" in workspace
 
@@ -2530,7 +2713,7 @@ def test_browser_blocks_openrouter_without_confirmed_reasoning_capabilities(
     page.get_by_role("button", name="Save LLM Profile").click()
     expect(page.locator("[data-llm-status]")).to_contain_text("saved locally")
 
-    page.goto(f"{live_analysis_url}/tools/analysis")
+    page.goto(f"{live_analysis_url}/analysis")
     page.locator("#analysis-fen").fill(_START_FEN)
     page.get_by_role("button", name="Start analysis").click()
     expect(page.locator("[data-analysis-status]")).to_contain_text(
@@ -2979,7 +3162,7 @@ def test_browser_deepseek_preset_serializes_reasoning_usage_and_failures(
     )
     assert chat_attempts == []
 
-    page.goto(f"{live_analysis_url}/tools/analysis")
+    page.goto(f"{live_analysis_url}/analysis")
     page.locator("#analysis-fen").fill(_START_FEN)
     page.get_by_role("button", name="Start analysis").click()
     expect(page.locator("[data-analysis-status]")).to_contain_text(
@@ -3006,7 +3189,7 @@ def test_browser_deepseek_preset_serializes_reasoning_usage_and_failures(
     )
     expect(page.locator("[data-explanation-usage]")).to_contain_text("total 9")
     assert "SECRET-DEEPSEEK-REASONING" not in page.content()
-    workspace = _workspace_record_text(page)
+    workspace = _unified_workspace_record_text(page)
     assert "SECRET-DEEPSEEK-REASONING" not in workspace
     assert "DeepSeek summary" in workspace
 
@@ -3112,7 +3295,7 @@ def test_browser_deepseek_disables_optional_reasoning_and_blocks_unverified_off(
     assert preview["thinking"] == {"type": "disabled"}
     assert "reasoning_effort" not in preview
 
-    page.goto(f"{live_analysis_url}/tools/analysis")
+    page.goto(f"{live_analysis_url}/analysis")
     page.locator("#analysis-fen").fill(_START_FEN)
     page.get_by_role("button", name="Start analysis").click()
     expect(page.locator("[data-analysis-status]")).to_contain_text(
@@ -3140,7 +3323,7 @@ def test_browser_deepseek_disables_optional_reasoning_and_blocks_unverified_off(
     page.get_by_role("button", name="Save LLM Profile").click()
     expect(page.locator("[data-llm-status]")).to_contain_text("saved locally")
 
-    page.goto(f"{live_analysis_url}/tools/analysis")
+    page.goto(f"{live_analysis_url}/analysis")
     expect(page.locator("[data-analysis-status]")).to_contain_text("Restored")
     _select_analysis_tab(page, "explanations")
     page.locator("[data-explanation-passphrase]").fill("correct horse battery")
@@ -3469,7 +3652,7 @@ def test_browser_kimi_preset_regions_and_k3_request_contract(
     )
     assert chat_attempts == []
 
-    page.goto(f"{live_analysis_url}/tools/analysis")
+    page.goto(f"{live_analysis_url}/analysis")
     page.locator("#analysis-fen").fill(_START_FEN)
     page.get_by_role("button", name="Start analysis").click()
     expect(page.locator("[data-analysis-status]")).to_contain_text(
@@ -3493,7 +3676,7 @@ def test_browser_kimi_preset_regions_and_k3_request_contract(
         "reasoning 4"
     )
     assert "SECRET-KIMI-REASONING" not in page.content()
-    assert "SECRET-KIMI-REASONING" not in _workspace_record_text(page)
+    assert "SECRET-KIMI-REASONING" not in _unified_workspace_record_text(page)
 
     before_attempts = len(chat_attempts)
     before_bodies = len(chat_bodies)
@@ -4112,7 +4295,7 @@ def test_browser_custom_provider_complete_path_and_endpoint_isolation(
     page.get_by_role("button", name="Save LLM Profile").click()
     expect(page.locator("[data-llm-status]")).to_contain_text("saved locally")
 
-    page.goto(f"{live_analysis_url}/tools/analysis")
+    page.goto(f"{live_analysis_url}/analysis")
     page.locator("#analysis-fen").fill(_START_FEN)
     page.get_by_role("button", name="Start analysis").click()
     expect(page.locator("[data-analysis-status]")).to_contain_text(
@@ -4142,8 +4325,8 @@ def test_browser_custom_provider_complete_path_and_endpoint_isolation(
         "() => JSON.stringify(localStorage)"
     )
     assert "sk-custom-secret" not in _credential_record_text(page)
-    assert "sk-custom-secret" not in _workspace_record_text(page)
-    assert "SECRET-CUSTOM-REASONING" not in _workspace_record_text(page)
+    assert "sk-custom-secret" not in _unified_workspace_record_text(page)
+    assert "SECRET-CUSTOM-REASONING" not in _unified_workspace_record_text(page)
     assert "sk-custom-secret" not in "\n".join(console_messages)
     assert len(same_origin_posts) == before_posts
     assert len(chat_attempts) == before_attempts + 1
@@ -4321,7 +4504,7 @@ def test_browser_custom_blocks_unresolved_generation(
         budget_field="",
         effort="",
     )
-    page.goto(f"{live_analysis_url}/tools/analysis")
+    page.goto(f"{live_analysis_url}/analysis")
     page.locator("#analysis-fen").fill(_START_FEN)
     page.get_by_role("button", name="Start analysis").click()
     expect(page.locator("[data-analysis-status]")).to_contain_text(
@@ -4359,7 +4542,7 @@ def test_browser_custom_uses_real_cross_origin_provider(
     _configure_custom_profile(
         page, live_analysis_url, endpoint=local["url"]
     )
-    page.goto(f"{live_analysis_url}/tools/analysis")
+    page.goto(f"{live_analysis_url}/analysis")
     page.locator("#analysis-fen").fill(_START_FEN)
     page.get_by_role("button", name="Start analysis").click()
     expect(page.locator("[data-analysis-status]")).to_contain_text(
@@ -4558,7 +4741,7 @@ def test_browser_position_exports_pgn_and_markdown(
     browser_page: Page, live_analysis_url: str
 ) -> None:
     page = browser_page
-    page.goto(f"{live_analysis_url}/tools/analysis")
+    page.goto(f"{live_analysis_url}/analysis")
     page.locator("#analysis-fen").fill(_START_FEN)
     page.get_by_role("button", name="Start analysis").click()
     expect(page.locator("[data-analysis-status]")).to_contain_text(
@@ -4846,7 +5029,7 @@ def test_browser_cross_browser_primary_workflows(
     expect(page.locator("[data-llm-provider]")).to_be_visible()
     expect(page.get_by_role("button", name="Save LLM Profile")).to_be_visible()
 
-    page.goto(f"{live_analysis_url}/tools/analysis")
+    page.goto(f"{live_analysis_url}/analysis")
     page.locator("#analysis-fen").fill(_START_FEN)
     page.get_by_role("button", name="Start analysis").click()
     expect(page.locator("[data-analysis-status]")).to_contain_text(
@@ -4872,13 +5055,54 @@ def test_browser_cross_browser_primary_workflows(
     expect(page.locator("[data-game-export-pgn]")).to_be_visible()
 
 
+def test_browser_old_position_url_opens_the_unified_workspace(
+    browser_page: Page, live_analysis_url: str
+) -> None:
+    page = browser_page
+    page.goto(f"{live_analysis_url}/tools/analysis")
+
+    expect(page).to_have_url(f"{live_analysis_url}/analysis")
+    expect(page.locator("[data-analysis-source-nav]")).to_be_visible()
+    expect(page.locator('[data-analysis-source-nav] [aria-current="page"]')).to_have_text(
+        re.compile(r"Position analysis")
+    )
+
+
+def test_browser_position_mobile_keeps_the_result_board_first(
+    browser_page: Page, live_analysis_url: str
+) -> None:
+    page = browser_page
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto(f"{live_analysis_url}/analysis")
+    page.locator("#analysis-fen").fill(_START_FEN)
+    page.get_by_role("button", name="Start analysis").click()
+    expect(page.locator("[data-analysis-status]")).to_contain_text(
+        "Analysis complete", timeout=30_000
+    )
+
+    assert page.evaluate(
+        """() => {
+          const result = document.querySelector(
+            ".analysis-workspace .result-panel"
+          ).getBoundingClientRect();
+          const source = document.querySelector(
+            ".analysis-workspace .tool-panel"
+          ).getBoundingClientRect();
+          return result.top < source.top;
+        }"""
+    )
+    assert page.evaluate(
+        "() => document.documentElement.scrollWidth <= window.innerWidth + 1"
+    )
+
+
 @pytest.mark.parametrize("language", ["zh", "de"])
 def test_browser_localized_mobile_layout_has_no_overflow(
     browser_page: Page, live_analysis_url: str, language: str
 ) -> None:
     page = browser_page
     page.set_viewport_size({"width": 390, "height": 844})
-    for path in ("/tools/analysis", "/settings", "/tools/analysis/pgn"):
+    for path in ("/analysis", "/settings", "/tools/analysis/pgn"):
         page.goto(f"{live_analysis_url}/lang/{language}?next={path}")
         expect(page.get_by_role("heading", level=1)).to_have_count(1)
         assert page.evaluate(
@@ -4890,7 +5114,7 @@ def test_browser_multithread_stockfish_worker_proof(
     browser_page: Page, live_analysis_url: str
 ) -> None:
     page = browser_page
-    page.goto(f"{live_analysis_url}/tools/analysis")
+    page.goto(f"{live_analysis_url}/analysis")
     result = page.evaluate(
         """async () => {
           const capabilities = {
@@ -4997,8 +5221,8 @@ def test_browser_engine_uses_single_thread_without_isolation(
         }
         route.fulfill(response=response, headers=headers)
 
-    page.route(f"{live_analysis_url}/tools/analysis", no_isolation)
-    page.goto(f"{live_analysis_url}/tools/analysis")
+    page.route(f"{live_analysis_url}/analysis", no_isolation)
+    page.goto(f"{live_analysis_url}/analysis")
     assert page.evaluate("() => window.crossOriginIsolated") is False
     page.locator("#analysis-fen").fill(_START_FEN)
     page.get_by_role("button", name="Start analysis").click()
@@ -5009,7 +5233,7 @@ def test_browser_engine_uses_single_thread_without_isolation(
         "single-threaded"
     )
     assert multithread_requests == []
-    page.unroute(f"{live_analysis_url}/tools/analysis", no_isolation)
+    page.unroute(f"{live_analysis_url}/analysis", no_isolation)
 
 
 def test_browser_engine_falls_back_when_multithread_init_fails(
@@ -5034,7 +5258,7 @@ def test_browser_engine_falls_back_when_multithread_init_fails(
           };
         })()"""
     )
-    page.goto(f"{live_analysis_url}/tools/analysis")
+    page.goto(f"{live_analysis_url}/analysis")
     page.locator("#analysis-fen").fill(_START_FEN)
     page.get_by_role("button", name="Start analysis").click()
     expect(page.locator("[data-analysis-status]")).to_contain_text(
@@ -5047,8 +5271,8 @@ def test_browser_engine_falls_back_when_multithread_init_fails(
     expect(page.locator("[data-workspace-status]")).to_contain_text(
         "Multithreaded Stockfish was unavailable"
     )
-    workspace = json.loads(_workspace_record_text(page))
-    assert workspace["engine"]["fallback"] is True
+    workspace = json.loads(_unified_workspace_record_text(page))
+    assert workspace["current"]["engine"]["fallback"] is True
     page.reload()
     expect(page.locator("[data-analysis-status]")).to_contain_text("Restored")
     expect(page.locator("[data-engine-runtime]")).to_contain_text(
@@ -5131,7 +5355,7 @@ def test_browser_engine_stops_after_repeated_init_failures(
           };
         })()"""
     )
-    page.goto(f"{live_analysis_url}/tools/analysis")
+    page.goto(f"{live_analysis_url}/analysis")
     page.locator("#analysis-fen").fill(_START_FEN)
     page.get_by_role("button", name="Start analysis").click()
     expect(page.locator("[data-analysis-error]")).to_contain_text(
@@ -5147,7 +5371,7 @@ def test_browser_analysis_accessibility_and_mobile_layout(
     browser_page: Page, live_analysis_url: str
 ) -> None:
     page = browser_page
-    page.goto(f"{live_analysis_url}/tools/analysis")
+    page.goto(f"{live_analysis_url}/analysis")
     expect(page.get_by_role("heading", level=1)).to_have_count(1)
     expect(page.get_by_label("Full FEN")).to_be_visible()
     expect(page.get_by_label("Actual move")).to_be_visible()

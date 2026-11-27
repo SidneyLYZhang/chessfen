@@ -3,8 +3,21 @@
 const DB_NAME = "chessfen-analysis";
 const STORE = "workspaces";
 const RECORD_ID = "current";
+const UNIFIED_RECORD_ID = "unified-current";
 const ACTIVE_MARKER = "chessfen.analysis.workspace.active";
+const MIGRATION_MARKER = "chessfen.analysis.workspace.legacy-migrated";
 const VERSION = 1;
+const UNIFIED_VERSION = 2;
+
+export function emptyUnifiedWorkspace() {
+  return {
+    drafts: {
+      position: { fen: "", move: "" },
+      game: { pgn: "", gameIndex: "" },
+    },
+    current: null,
+  };
+}
 
 function openDatabase() {
   return new Promise((resolve, reject) => {
@@ -42,6 +55,21 @@ async function withStore(mode, action) {
   }
 }
 
+async function readRecord(key) {
+  const database = await openDatabase();
+  try {
+    return await new Promise((resolve, reject) => {
+      const transaction = database.transaction(STORE, "readonly");
+      const request = transaction.objectStore(STORE).get(key);
+      request.onsuccess = () => resolve(request.result || null);
+      request.onerror = () =>
+        reject(request.error || new Error("idb_read"));
+    });
+  } finally {
+    database.close();
+  }
+}
+
 export async function saveWorkspace(record) {
   const payload = {
     ...record,
@@ -63,30 +91,19 @@ export async function saveWorkspace(record) {
 
 export async function loadWorkspace() {
   try {
-    const database = await openDatabase();
-    try {
-      const record = await new Promise((resolve, reject) => {
-        const transaction = database.transaction(STORE, "readonly");
-        const request = transaction.objectStore(STORE).get(RECORD_ID);
-        request.onsuccess = () => resolve(request.result || null);
-        request.onerror = () =>
-          reject(request.error || new Error("idb_read"));
-      });
-      if (!record) {
-        return { ok: true, record: null };
-      }
-      if (
-        record.version !== VERSION ||
-        !["position", "game"].includes(record.kind) ||
-        record.input === null ||
-        typeof record.input !== "object"
-      ) {
-        return { ok: false, code: "workspace_corrupt", record: null };
-      }
-      return { ok: true, record };
-    } finally {
-      database.close();
+    const record = await readRecord(RECORD_ID);
+    if (!record) {
+      return { ok: true, record: null };
     }
+    if (
+      record.version !== VERSION ||
+      !["position", "game"].includes(record.kind) ||
+      record.input === null ||
+      typeof record.input !== "object"
+    ) {
+      return { ok: false, code: "workspace_corrupt", record: null };
+    }
+    return { ok: true, record };
   } catch (error) {
     return { ok: false, code: "workspace_read_failed", record: null };
   }
@@ -99,6 +116,145 @@ export async function clearWorkspace() {
     return { ok: false, code: "workspace_clear_failed" };
   }
   window.localStorage.removeItem(ACTIVE_MARKER);
+  return { ok: true };
+}
+
+function validUnifiedRecord(record) {
+  return (
+    record &&
+    record.version === UNIFIED_VERSION &&
+    record.drafts &&
+    typeof record.drafts === "object" &&
+    record.drafts.position &&
+    record.drafts.game &&
+    (record.current === null || typeof record.current === "object")
+  );
+}
+
+function normalizedUnified(record) {
+  const base = emptyUnifiedWorkspace();
+  return {
+    version: UNIFIED_VERSION,
+    drafts: {
+      position: {
+        fen: String(record?.drafts?.position?.fen || ""),
+        move: String(record?.drafts?.position?.move || ""),
+      },
+      game: {
+        pgn: String(record?.drafts?.game?.pgn || ""),
+        gameIndex: String(record?.drafts?.game?.gameIndex || ""),
+      },
+    },
+    current: record?.current ?? base.current,
+    preferences:
+      record?.preferences && typeof record.preferences === "object"
+        ? record.preferences
+        : {},
+  };
+}
+
+export async function saveUnifiedWorkspace(record) {
+  const payload = {
+    ...normalizedUnified(record),
+    id: UNIFIED_RECORD_ID,
+    version: UNIFIED_VERSION,
+    updatedAt: Date.now(),
+  };
+  try {
+    await withStore("readwrite", (store) => {
+      store.put(payload);
+      return payload;
+    });
+    window.localStorage.setItem(ACTIVE_MARKER, "1");
+    window.localStorage.setItem(MIGRATION_MARKER, "1");
+    return { ok: true, record: payload };
+  } catch (error) {
+    return { ok: false, code: "workspace_save_failed" };
+  }
+}
+
+export async function loadUnifiedWorkspace() {
+  try {
+    const record = await readRecord(UNIFIED_RECORD_ID);
+    if (!record) {
+      return { ok: true, record: null };
+    }
+    if (!validUnifiedRecord(record)) {
+      return { ok: false, code: "workspace_corrupt", record: null };
+    }
+    return { ok: true, record: normalizedUnified(record) };
+  } catch (error) {
+    return { ok: false, code: "workspace_read_failed", record: null };
+  }
+}
+
+export async function loadOrMigrateUnifiedWorkspace() {
+  const unified = await loadUnifiedWorkspace();
+  if (!unified.ok || unified.record) {
+    return { ...unified, migrated: false };
+  }
+  if (window.localStorage.getItem(MIGRATION_MARKER) === "1") {
+    return { ok: true, record: null, migrated: false };
+  }
+  const legacy = await loadWorkspace();
+  if (!legacy.ok) {
+    return { ...legacy, migrated: false };
+  }
+  if (!legacy.record) {
+    return { ok: true, record: null, migrated: false };
+  }
+  const record = emptyUnifiedWorkspace();
+  if (legacy.record.kind === "position") {
+    record.drafts.position = {
+      fen: String(legacy.record.input?.fen || ""),
+      move: String(legacy.record.input?.move || ""),
+    };
+  } else if (legacy.record.kind === "game") {
+    record.drafts.game = {
+      pgn: String(legacy.record.input?.pgn || ""),
+      gameIndex: String(legacy.record.input?.gameIndex || ""),
+    };
+  }
+  record.preferences = {
+    settings: legacy.record.settings || null,
+    presentation: legacy.record.presentation || null,
+  };
+  const saved = await saveUnifiedWorkspace(record);
+  if (!saved.ok) {
+    return saved;
+  }
+  if (legacy.record.kind === "position") {
+    try {
+      await withStore("readwrite", (store) => store.delete(RECORD_ID));
+    } catch (error) {
+      return { ok: false, code: "workspace_clear_failed" };
+    }
+  }
+  return {
+    ok: true,
+    record: saved.record,
+    migrated: true,
+  };
+}
+
+export async function clearUnifiedWorkspace() {
+  const legacy = await loadWorkspace();
+  try {
+    await withStore(
+      "readwrite",
+      (store) => {
+        store.delete(UNIFIED_RECORD_ID);
+        if (legacy.ok && legacy.record?.kind === "position") {
+          store.delete(RECORD_ID);
+        }
+      }
+    );
+  } catch (error) {
+    return { ok: false, code: "workspace_clear_failed" };
+  }
+  if (!legacy.ok || legacy.record?.kind !== "game") {
+    window.localStorage.removeItem(ACTIVE_MARKER);
+  }
   return { ok: true };
 }
 

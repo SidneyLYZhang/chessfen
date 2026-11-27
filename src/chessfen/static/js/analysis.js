@@ -12,11 +12,12 @@ import {
 } from "/static/js/analysis-llm.js";
 import {
   SEARCH_PRESETS,
-  clearWorkspace,
+  clearUnifiedWorkspace,
+  emptyUnifiedWorkspace,
   engineSettingsCompatible,
   engineSnapshot,
-  loadWorkspace,
-  saveWorkspace,
+  loadOrMigrateUnifiedWorkspace,
+  saveUnifiedWorkspace,
 } from "/static/js/analysis-workspace.js";
 import {
   buildPositionMarkdown,
@@ -524,6 +525,13 @@ function initializeAnalysis() {
   const cancelButton = root.querySelector("[data-analysis-cancel]");
   const restartButton = root.querySelector("[data-analysis-restart]");
   const statusElement = root.querySelector("[data-analysis-status]");
+  const staleElement = root.querySelector("[data-analysis-stale]");
+  const resultSourceElement = root.querySelector(
+    "[data-analysis-result-source]"
+  );
+  const gameSourceLink = document.querySelector(
+    "[data-analysis-source-game]"
+  );
   const errorElement = root.querySelector("[data-analysis-error]");
   const moveErrorElement = root.querySelector("[data-analysis-move-error]");
   const emptyState = root.querySelector("[data-analysis-empty]");
@@ -573,6 +581,9 @@ function initializeAnalysis() {
   const explanationPassphrase = root.querySelector("[data-explanation-passphrase]");
   const explanationStatus = root.querySelector("[data-explanation-status]");
   const explanationUsage = root.querySelector("[data-explanation-usage]");
+  const explanationGenerate = root.querySelector(
+    "[data-explanation-generate]"
+  );
   const positionSummaryPlan = root.querySelector("[data-position-summary-plan]");
   const positionSummaryPreview = root.querySelector("[data-position-summary-preview]");
   const positionSummaryConfirm = root.querySelector("[data-position-summary-confirm]");
@@ -605,6 +616,9 @@ function initializeAnalysis() {
     complete: root.dataset.labelComplete,
     cancelled: root.dataset.labelCancelled,
     stopped: root.dataset.labelStopped,
+    rulesUpdated: root.dataset.labelRulesUpdated,
+    sourcePosition: root.dataset.sourcePosition,
+    stale: staleElement?.textContent || "",
     ready: root.dataset.labelReady,
     restored: uiText.workspace_restored,
     workspaceUnsaved: uiText.workspace_unsaved,
@@ -742,6 +756,11 @@ function initializeAnalysis() {
     resultElement.hidden = true;
     emptyState.hidden = false;
     resetEngineDisplay();
+    setStale(false);
+    if (workspaceRecord) {
+      workspaceRecord.current = null;
+      void saveUnifiedWorkspace(workspaceRecord);
+    }
     setStatus("ready");
     statusElement.textContent = uiText.settings_changed_restart;
     setWorkspaceStatus(uiText.workspace_invalidated, false);
@@ -756,6 +775,10 @@ function initializeAnalysis() {
   let activeAssessment = null;
   let activeResult = null;
   let lastRunInput = null;
+  let workspaceRecord = null;
+  let workspaceReady = false;
+  let draftSaveTimer = null;
+  let stale = false;
   let summaryController = null;
   let summaryBusy = false;
   let cancellationRequested = false;
@@ -793,13 +816,24 @@ function initializeAnalysis() {
     workspaceStatus.dataset.error = isError ? "true" : "false";
   }
 
-  function positionRecord(status, result = null) {
+  function currentDraft() {
     return {
-      kind: "position",
-      input: {
-        fen: lastRunInput?.fen || fenInput.value.trim(),
-        move: lastRunInput?.move || moveInput.value.trim(),
-      },
+      fen: fenInput.value.trim(),
+      move: moveInput.value.trim(),
+    };
+  }
+
+  function ensureWorkspaceRecord() {
+    if (!workspaceRecord) {
+      workspaceRecord = emptyUnifiedWorkspace();
+    }
+    return workspaceRecord;
+  }
+
+  function positionCurrent(status, result = null) {
+    return {
+      source: "position",
+      input: lastRunInput || currentDraft(),
       settings: { ...analysisSettings },
       engine: engineSnapshot(
         analysisSettings,
@@ -816,14 +850,75 @@ function initializeAnalysis() {
     };
   }
 
-  async function persistPosition(status, result = null) {
-    if (!activePosition) {
+  function setStale(value) {
+    stale = Boolean(value);
+    if (staleElement) {
+      staleElement.hidden = !stale;
+    }
+    if (explanationGenerate) {
+      explanationGenerate.disabled = stale;
+    }
+    if (positionSummaryPreview) {
+      positionSummaryPreview.disabled = stale;
+    }
+    if (positionSummaryConfirm) {
+      positionSummaryConfirm.disabled = stale;
+    }
+  }
+
+  function syncStaleState() {
+    const draft = currentDraft();
+    setStale(
+      Boolean(
+        activeResult &&
+          lastRunInput &&
+          (draft.fen !== lastRunInput.fen ||
+            draft.move !== lastRunInput.move)
+      )
+    );
+  }
+
+  async function persistDraft() {
+    if (!workspaceReady) {
       return;
     }
-    const saved = await saveWorkspace(positionRecord(status, result));
+    const record = ensureWorkspaceRecord();
+    record.drafts.position = currentDraft();
+    const saved = await saveUnifiedWorkspace(record);
     if (!saved.ok) {
       setWorkspaceStatus(messages.workspaceUnsaved, true);
     } else {
+      workspaceRecord = saved.record;
+      if (workspaceDiscard) {
+        workspaceDiscard.hidden = false;
+      }
+    }
+  }
+
+  function scheduleDraftSave() {
+    const record = ensureWorkspaceRecord();
+    record.drafts.position = currentDraft();
+    syncStaleState();
+    if (draftSaveTimer !== null) {
+      clearTimeout(draftSaveTimer);
+    }
+    draftSaveTimer = setTimeout(() => {
+      draftSaveTimer = null;
+      void persistDraft();
+    }, 250);
+  }
+
+  async function persistPosition(status, result = null) {
+    workspaceReady = true;
+    const record = ensureWorkspaceRecord();
+    const current = positionCurrent(status, result);
+    record.drafts.position = current.input;
+    record.current = current;
+    const saved = await saveUnifiedWorkspace(record);
+    if (!saved.ok) {
+      setWorkspaceStatus(messages.workspaceUnsaved, true);
+    } else {
+      workspaceRecord = saved.record;
       if (workspaceDiscard) {
         workspaceDiscard.hidden = false;
       }
@@ -833,18 +928,21 @@ function initializeAnalysis() {
     }
   }
 
-  function displaySavedResult(record) {
-    const result = record.result;
+  function displaySavedResult(current) {
+    const result = current.result;
     if (!result || !result.lines) {
       return false;
     }
     showPosition(result.position);
+    if (resultSourceElement) {
+      resultSourceElement.textContent = messages.sourcePosition;
+    }
+    activeResult = result;
     if (result.position.terminal) {
       return true;
     }
     updateTelemetry(result.telemetry || { depth: null, nps: null, rootMove: null });
     renderLines(result.lines);
-    activeResult = result;
     if (result.assessment) {
       activeAssessment = result.assessment;
       renderAssessment(result.assessment);
@@ -852,23 +950,88 @@ function initializeAnalysis() {
     explanationSection.hidden = !credentialFeaturesAvailable;
     renderExplanation(result.explanation, result.explanationMeta);
     renderPositionSummary(result.summaryExplanation, result.summaryMeta);
+    setStale(false);
     setStatus("restored");
     return true;
   }
 
+  function applyMigratedPreferences(record) {
+    const saved = record.preferences?.settings;
+    if (!saved || typeof saved !== "object") {
+      return;
+    }
+    const preset = Object.hasOwn(SEARCH_PRESETS, saved.preset)
+      ? saved.preset
+      : analysisSettings.preset;
+    const multipv =
+      Number.isInteger(saved.multipv) &&
+      saved.multipv >= 1 &&
+      saved.multipv <= 5
+        ? saved.multipv
+        : analysisSettings.multipv;
+    const resource = saved.resource === "full" ? "full" : "lite";
+    analysisSettings.preset = preset;
+    analysisSettings.multipv = multipv;
+    analysisSettings.resource = resource;
+    try {
+      window.localStorage.setItem(
+        "chessfen.analysis.settings.v1",
+        JSON.stringify({ preset, multipv, resource })
+      );
+    } catch (error) {
+      /* The migrated record still preserves the draft without storage. */
+    }
+    const presetSelect = root.querySelector("[data-setting-preset]");
+    const multipvSelect = root.querySelector("[data-setting-multipv]");
+    const resourceSelect = root.querySelector("[data-setting-resource]");
+    if (presetSelect) presetSelect.value = preset;
+    if (multipvSelect) multipvSelect.value = String(multipv);
+    if (resourceSelect) resourceSelect.value = resource;
+    engineCandidatesForSettings = engineCandidates(resource);
+    engineRuntime = engineCandidatesForSettings[0].runtime;
+    engine.configure({
+      candidates: engineCandidatesForSettings,
+      settings: { multipv, ...SEARCH_PRESETS[preset] },
+    });
+    paintRuntime("checking");
+  }
+
   async function restorePositionWorkspace() {
-    const loaded = await loadWorkspace();
+    const loaded = await loadOrMigrateUnifiedWorkspace();
+    workspaceReady = true;
+    root.dataset.workspaceReady = "true";
     if (!loaded.ok) {
       setWorkspaceStatus(messages.workspaceCorrupt, true);
       return;
     }
     const record = loaded.record;
-    if (!record || record.kind !== "position") {
+    if (!record) {
       return;
     }
+    workspaceRecord = record;
+    const draft = record.drafts.position;
+    fenInput.value = draft.fen || "";
+    moveInput.value = draft.move || "";
+    if (loaded.migrated) {
+      applyMigratedPreferences(record);
+      setStatus("ready");
+      statusElement.textContent = messages.rulesUpdated;
+      setWorkspaceStatus(messages.rulesUpdated, false);
+      setStale(false);
+      if (workspaceDiscard) {
+        workspaceDiscard.hidden = false;
+      }
+      return;
+    }
+    const current = record.current;
+    if (current?.source !== "position") {
+      setStale(false);
+      return;
+    }
+    lastRunInput = current.input || currentDraft();
     if (
       !engineSettingsCompatible(
-        record.engine,
+        current.engine,
         analysisSettings,
         engineCandidatesForSettings[0].runtime
       )
@@ -879,33 +1042,29 @@ function initializeAnalysis() {
       if (!accepted) {
         return;
       }
-      await clearWorkspace();
-      fenInput.value = record.input.fen || "";
-      moveInput.value = record.input.move || "";
+      workspaceRecord.current = null;
+      await saveUnifiedWorkspace(workspaceRecord);
       setWorkspaceStatus(messages.workspaceInvalidated, true);
+      setStale(false);
       return;
     }
-    fenInput.value = record.input.fen || "";
-    moveInput.value = record.input.move || "";
-    lastRunInput = {
-      fen: fenInput.value.trim(),
-      move: moveInput.value.trim(),
-    };
-    if (record.engine?.mixed) {
+    if (current.engine?.mixed) {
       mixedRuntime = true;
-      engineRuntime = record.engine.runtime || "single-threaded";
+      engineRuntime = current.engine.runtime || "single-threaded";
       engine.mixedRuntime = true;
       paintRuntime(engineRuntime, true);
       setWorkspaceStatus(root.dataset.runtimeMixedMessage, false);
-    } else if (record.engine?.fallback) {
+    } else if (current.engine?.fallback) {
       runtimeFellBack = true;
-      engineRuntime = record.engine.runtime || "single-threaded";
+      engineRuntime = current.engine.runtime || "single-threaded";
       paintRuntime(engineRuntime, false);
       setWorkspaceStatus(root.dataset.runtimeFallbackMessage, false);
     }
-    if (!displaySavedResult(record)) {
-      setStatus("restored");
+    if (!displaySavedResult(current)) {
+      setStatus("ready");
+      setStale(false);
     }
+    syncStaleState();
     setBusy(false);
     if (workspaceRestore) {
       workspaceRestore.hidden = true;
@@ -917,10 +1076,24 @@ function initializeAnalysis() {
 
   workspaceDiscard?.addEventListener("click", async () => {
     if (!window.confirm(uiText.workspace_discard_confirm)) return;
-    const result = await clearWorkspace();
+    const result = await clearUnifiedWorkspace();
     if (!result.ok) return;
+    workspaceRecord = null;
     workspaceDiscard.hidden = true;
+    setStale(false);
     setWorkspaceStatus(uiText.workspace_discarded, false);
+  });
+
+  fenInput.addEventListener("input", scheduleDraftSave);
+  moveInput.addEventListener("input", scheduleDraftSave);
+  gameSourceLink?.addEventListener("click", async (event) => {
+    event.preventDefault();
+    if (draftSaveTimer !== null) {
+      clearTimeout(draftSaveTimer);
+      draftSaveTimer = null;
+    }
+    await persistDraft();
+    window.location.assign(gameSourceLink.href);
   });
 
   function clearError() {
@@ -1023,6 +1196,10 @@ function initializeAnalysis() {
     activePosition = position;
     activeAssessment = null;
     activeResult = null;
+    setStale(false);
+    if (resultSourceElement) {
+      resultSourceElement.textContent = messages.sourcePosition;
+    }
     renderExplanation(null, null);
     renderPositionSummary(null, null);
     originalBoardUri = position.board_uri;
@@ -1207,6 +1384,10 @@ function initializeAnalysis() {
 
   async function generatePositionSummary() {
     if (summaryBusy || !activePosition) return;
+    if (stale) {
+      positionSummaryStatus.textContent = messages.stale;
+      return;
+    }
     const profile = await ensureLlmProfileUnlocked();
     if (!profile) return;
     summaryBusy = true;
@@ -1460,12 +1641,18 @@ function initializeAnalysis() {
       showPosition(position);
       lastRunInput = { fen: position.fen, move: actualMove || "" };
       if (position.terminal) {
-        await persistPosition("complete", {
+        activeResult = {
           position,
           lines: [],
           assessment: null,
+          explanation: null,
+          explanationMeta: null,
+          summaryExplanation: null,
+          summaryMeta: null,
           telemetry: null,
-        });
+        };
+        await persistPosition("complete", activeResult);
+        setStale(false);
         return;
       }
       await persistPosition("incomplete");
@@ -1644,23 +1831,6 @@ function initializeAnalysis() {
     ) {
       return;
     }
-    const loaded = await loadWorkspace();
-    if (loaded.ok && loaded.record) {
-      if (
-        loaded.record.kind === "game" &&
-        !window.confirm(uiText.cross_kind_workspace_confirm)
-      ) {
-        return;
-      }
-      const saved = loaded.record.input || {};
-      if (
-        loaded.record.kind === "position" &&
-        (saved.fen !== fen || (saved.move || "") !== move) &&
-        !window.confirm(uiText.replace_input_confirm)
-      ) {
-        return;
-      }
-    }
     startRun(fen, move);
   });
 
@@ -1719,6 +1889,10 @@ function initializeAnalysis() {
     "click",
     async () => {
       if (explanationBusy) return;
+      if (stale) {
+        explanationStatus.textContent = messages.stale;
+        return;
+      }
       explanationBusy = true;
       try {
         const profile = loadLlmProfile();

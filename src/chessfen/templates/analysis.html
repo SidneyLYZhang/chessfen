@@ -12,10 +12,18 @@
     <p class="tool-lead">{% trans %}Analyze a legal Full FEN locally in your browser. Stockfish runs on your device; no chess engine runs on the server.{% endtrans %}</p>
     <p class="field-hint">{% trans %}FEN alone does not identify a previous Ply.{% endtrans %}</p>
   </div>
-  <div class="tool-header-links">
-    <a class="text-icon-button" href="/tools/analysis/pgn">{% trans %}PGN Game analysis{% endtrans %} <span aria-hidden="true">→</span></a>
-  </div>
 </header>
+
+<nav class="analysis-source-nav" data-analysis-source-nav aria-label="{% trans %}Analysis source{% endtrans %}">
+  <a href="/analysis" aria-current="page">
+    <span class="analysis-source-index" aria-hidden="true">01</span>
+    <span>{% trans %}Position analysis{% endtrans %}</span>
+  </a>
+  <a href="/tools/analysis/pgn" data-analysis-source-game>
+    <span class="analysis-source-index" aria-hidden="true">02</span>
+    <span>{% trans %}Game analysis{% endtrans %}</span>
+  </a>
+</nav>
 
 {% include "analysis_llm_messages.html" %}
 {% include "analysis_ui_messages.html" %}
@@ -51,6 +59,8 @@
   data-label-complete="{% trans %}Analysis complete.{% endtrans %}"
   data-label-cancelled="{% trans %}Analysis cancelled.{% endtrans %}"
   data-label-stopped="{% trans %}Analysis stopped.{% endtrans %}"
+  data-label-rules-updated="{% trans %}Analysis rules changed. Analyze again to refresh the result.{% endtrans %}"
+  data-source-position="{% trans %}Position analysis{% endtrans %}"
   data-error-placement-only="{% trans %}Use a Full FEN with six fields. Placement only is not enough for analysis.{% endtrans %}"
   data-error-invalid-fen="{% trans %}Invalid FEN.{% endtrans %}"
   data-error-illegal-position="{% trans %}The FEN does not describe a legal Position.{% endtrans %}"
@@ -108,6 +118,7 @@
       </div>
 
       <p class="analysis-status" data-analysis-status role="status" aria-live="polite">{% trans %}Enter a Full FEN to begin.{% endtrans %}</p>
+      <p class="analysis-stale" data-analysis-stale role="status" hidden>{% trans %}Input changed. The displayed Analysis is Stale; analyze again to generate Explanations.{% endtrans %}</p>
     </form>
     {% include "analysis_settings.html" %}
     {% include "analysis_workspace.html" %}
@@ -128,6 +139,7 @@
         <img data-analysis-board alt="{% trans %}Analyzed Position{% endtrans %}" width="560" height="560">
       </div>
       <p class="eyebrow" aria-hidden="true">RESULT / POSITION</p>
+      <p class="analysis-result-source" data-analysis-result-source>{% trans %}Position analysis{% endtrans %}</p>
       <h2>{% trans %}Position analysis{% endtrans %}</h2>
 
       <dl class="result-meta analysis-summary" aria-label="{% trans %}Analysis details{% endtrans %}">

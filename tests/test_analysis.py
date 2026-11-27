@@ -44,16 +44,16 @@ def test_analysis_workbench_is_localized_and_uses_scoped_assets(
 
     for language, heading in expected_headings.items():
         page = client.get(
-            "/tools/analysis", headers={"Accept-Language": language}
+            "/analysis", headers={"Accept-Language": language}
         )
 
         assert page.status_code == 200, language
         assert f"<h1>{heading}</h1>" in page.text, language
         assert 'aria-current="page"' in page.text, language
-        assert page.text.count('href="/tools/analysis"') >= 2, language
+        assert page.text.count('href="/analysis"') >= 2, language
         assert "<noscript>" in page.text, language
 
-    page = client.get("/tools/analysis", headers=_EN)
+    page = client.get("/analysis", headers=_EN)
     assert '<script src="/static/js/app.js"></script>' in page.text
     assert '<script type="module" src="/static/js/analysis.js"></script>' in page.text
     assert page.text.count("<script") == 4
@@ -74,8 +74,8 @@ def test_analysis_workbench_is_localized_and_uses_scoped_assets(
         assert "cross-origin-opener-policy" not in other.headers
         assert "cross-origin-embedder-policy" not in other.headers
 
-    zh = client.get("/tools/analysis", headers=_ZH)
-    de = client.get("/tools/analysis", headers=_DE)
+    zh = client.get("/analysis", headers=_ZH)
+    de = client.get("/analysis", headers=_DE)
     assert "仅棋盘布局不足以进行分析。" in zh.text
     assert "Nur die Brettaufstellung reicht für eine Analyse nicht aus." in de.text
     assert "请使用包含六个字段的 Full FEN。" in zh.text
@@ -90,6 +90,27 @@ def test_analysis_workbench_is_localized_and_uses_scoped_assets(
     assert "Zugbewertung" in de.text
     assert "Dieser Zug ist in dieser Stellung nicht legal." in de.text
     assert "Mattverlust" in de.text
+    assert "输入已更改。当前分析已过期；请重新分析后再生成解释。" in zh.text
+    assert "分析规则已升级。请重新分析以刷新结果。" in zh.text
+    assert "Die Eingabe wurde geändert." in de.text
+    assert "Die Analyseregeln wurden geändert." in de.text
+
+
+def test_unified_analysis_route_replaces_the_old_position_url(
+    client: TestClient,
+) -> None:
+    canonical = client.get("/analysis", headers=_EN)
+    old = client.get(
+        "/tools/analysis", headers=_EN, follow_redirects=False
+    )
+
+    assert canonical.status_code == 200
+    assert "data-analysis-source-nav" in canonical.text
+    assert 'href="/analysis" aria-current="page"' in canonical.text
+    assert "data-analysis-result-source" in canonical.text
+    assert "data-analysis-stale" in canonical.text
+    assert old.status_code == 307
+    assert old.headers["location"] == "/analysis"
 
 
 def test_existing_fen_and_pgn_tools_link_to_analysis(
@@ -100,13 +121,13 @@ def test_existing_fen_and_pgn_tools_link_to_analysis(
 
         assert page.status_code == 200, path
         assert ">Open Analysis" in page.text, path
-        assert 'href="/tools/analysis"' in page.text, path
+        assert 'href="/analysis"' in page.text, path
 
 
 def test_analysis_workspaces_expose_local_engine_settings(
     client: TestClient,
 ) -> None:
-    for path in ("/tools/analysis", "/tools/analysis/pgn"):
+    for path in ("/analysis", "/tools/analysis/pgn"):
         page = client.get(path, headers=_EN)
 
         assert 'data-setting-preset' in page.text, path
@@ -1247,7 +1268,7 @@ def test_settings_and_export_controls_are_localized(
     for language, strings in expected.items():
         headers = {"Accept-Language": language}
         settings = client.get("/settings", headers=headers)
-        analysis = client.get("/tools/analysis", headers=headers)
+        analysis = client.get("/analysis", headers=headers)
         game = client.get("/tools/analysis/pgn", headers=headers)
         assert settings.status_code == 200
         assert analysis.status_code == 200

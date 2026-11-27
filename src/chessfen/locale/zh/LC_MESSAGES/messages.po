@@ -1480,8 +1480,8 @@ msgstr "要重新开始分析并清除已保存的引擎结果吗？"
 msgid "Replace the saved Analysis Workspace?"
 msgstr "要替换已保存的分析工作区吗？"
 
-msgid "Replace the saved Analysis Workspace with this input?"
-msgstr "要用此输入替换已保存的分析工作区吗？"
+msgid "Replace the current Analysis result? Your drafts are preserved."
+msgstr "要替换当前分析结果吗？输入草稿会保留。"
 
 msgid "Replace the saved Analysis Workspace from the other workbench?"
 msgstr "要替换另一个工作台已保存的分析工作区吗？"
@@ -1708,6 +1708,15 @@ msgstr "正在使用表单中的 API Key 执行本次操作，不会保存。"
 
 msgid "Game analysis"
 msgstr "对局分析"
+
+msgid "Analysis source"
+msgstr "分析来源"
+
+msgid "Input changed. The displayed Analysis is Stale; analyze again to generate Explanations."
+msgstr "输入已更改。当前分析已过期；请重新分析后再生成解释。"
+
+msgid "Analysis rules changed. Analyze again to refresh the result."
+msgstr "分析规则已升级。请重新分析以刷新结果。"
 
 msgid "Analyze every Mainline Ply with Stockfish and Candidate Lines in your browser."
 msgstr "在浏览器中用 Stockfish 分析主线每一步，并查看候选变化。"

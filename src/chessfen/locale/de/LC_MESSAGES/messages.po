@@ -1480,8 +1480,8 @@ msgstr "Analyse neu starten und gespeicherte Engine-Ergebnisse löschen?"
 msgid "Replace the saved Analysis Workspace?"
 msgstr "Den gespeicherten Analyse-Arbeitsbereich ersetzen?"
 
-msgid "Replace the saved Analysis Workspace with this input?"
-msgstr "Den gespeicherten Analyse-Arbeitsbereich durch diese Eingabe ersetzen?"
+msgid "Replace the current Analysis result? Your drafts are preserved."
+msgstr "Das aktuelle Analyseergebnis ersetzen? Deine Eingabeentwürfe bleiben erhalten."
 
 msgid "Replace the saved Analysis Workspace from the other workbench?"
 msgstr "Den gespeicherten Analyse-Arbeitsbereich der anderen Werkbank ersetzen?"
@@ -1708,6 +1708,15 @@ msgstr "Der API Key aus dem Formular wird für diese Aktion verwendet und nicht 
 
 msgid "Game analysis"
 msgstr "Partienanalyse"
+
+msgid "Analysis source"
+msgstr "Analysequelle"
+
+msgid "Input changed. The displayed Analysis is Stale; analyze again to generate Explanations."
+msgstr "Die Eingabe wurde geändert. Die angezeigte Analyse ist veraltet; analysiere erneut, um Erklärungen zu erzeugen."
+
+msgid "Analysis rules changed. Analyze again to refresh the result."
+msgstr "Die Analyseregeln wurden geändert. Analysiere erneut, um das Ergebnis zu aktualisieren."
 
 msgid "Analyze every Mainline Ply with Stockfish and Candidate Lines in your browser."
 msgstr "Analysiere jeden Halbzug der Hauptvariante mit Stockfish und Kandidatenlinien im Browser."

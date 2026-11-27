@@ -73,7 +73,7 @@ _PUBLIC_PAGES = [
     "/",
     "/tools/render",
     "/tools/pgn",
-    "/tools/analysis",
+    "/analysis",
     "/tools/analysis/pgn",
     "/tools/recognize",
     "/settings",

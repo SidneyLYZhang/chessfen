@@ -10,7 +10,7 @@ _PUBLIC_PAGES = [
     "/",
     "/tools/render",
     "/tools/pgn",
-    "/tools/analysis",
+    "/analysis",
     "/tools/analysis/pgn",
     "/tools/recognize",
     "/settings",
@@ -23,7 +23,7 @@ _PUBLIC_PAGES = [
 _NAV_LINKS = [
     "/tools/render",
     "/tools/pgn",
-    "/tools/analysis",
+    "/analysis",
     "/tools/recognize",
     "/learn/fen",
     "/learn/pgn",
@@ -94,7 +94,7 @@ def test_pages_load_only_their_scoped_scripts(client: TestClient) -> None:
         page = client.get(path, headers=_EN)
 
         assert '<script src="/static/js/app.js"></script>' in page.text, path
-        if path == "/tools/analysis":
+        if path == "/analysis":
             assert page.text.count("<script") == 4, path
             assert (
                 '<script type="module" src="/static/js/analysis.js"></script>'

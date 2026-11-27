@@ -15,6 +15,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from chessfen.admin import AdminRequired
 from chessfen.admin import router as admin_router
 from chessfen.analysis_web import analysis_error
+from chessfen.analysis_web import page_router as analysis_page_router
 from chessfen.analysis_web import router as analysis_router
 from chessfen.api import API_NAMESPACE, api_error, build_api_key_middleware
 from chessfen.api import router as api_router
@@ -137,6 +138,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.mount("/static", StaticFiles(directory=_STATIC_DIR), name="static")
     app.include_router(admin_router)
+    app.include_router(analysis_page_router)
     app.include_router(analysis_router)
     app.include_router(settings_router)
     app.include_router(api_router)
