@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
 from typing import Literal, TypeAlias
@@ -10,6 +11,10 @@ from chessfen.errors import CodedError
 from chessfen.render import RenderOptions, data_uri, render_fen
 
 BOARD_SIZE = 560
+ANALYSIS_SCHEMA_VERSION = 2
+ANALYSIS_RULES_VERSION = "wdl-2026-11-27"
+ANALYSIS_DEPTH = 18
+ANALYSIS_MULTIPV = 3
 
 ScoreKind: TypeAlias = Literal["cp", "mate"]
 MoveQuality: TypeAlias = Literal[
@@ -21,6 +26,16 @@ MoveQuality: TypeAlias = Literal[
     "blunder",
     "forced",
 ]
+MoveClass: TypeAlias = Literal["normal", "inaccuracy", "mistake", "blunder"]
+WDLStatus: TypeAlias = Literal["native", "estimated"]
+TurningLevel: TypeAlias = Literal[
+    "non_turning",
+    "light",
+    "significant",
+    "decisive",
+    "degraded",
+]
+AnalysisTag: TypeAlias = Literal["best", "great"]
 
 _MATE_SCORE = 100_000
 _MATE_CPL = 1000
@@ -118,12 +133,43 @@ class PositionAnalysis:
 
 
 @dataclass(frozen=True)
+class WDL:
+    win: float
+    draw: float
+    loss: float
+
+    def __post_init__(self) -> None:
+        values = (self.win, self.draw, self.loss)
+        if (
+            any(
+                not math.isfinite(value) or value < 0 or value > 1
+                for value in values
+            )
+            or not math.isclose(sum(values), 1.0, abs_tol=1e-6)
+        ):
+            raise ValueError("invalid_wdl")
+
+    @classmethod
+    def from_per_mille(cls, win: int, draw: int, loss: int) -> WDL:
+        if min(win, draw, loss) < 0 or win + draw + loss != 1000:
+            raise ValueError("invalid_wdl")
+        return cls(win / 1000, draw / 1000, loss / 1000)
+
+    def reversed(self) -> WDL:
+        return WDL(self.loss, self.draw, self.win)
+
+    def as_tuple(self) -> tuple[float, float, float]:
+        return (self.win, self.draw, self.loss)
+
+
+@dataclass(frozen=True)
 class CandidateInput:
     multipv: int
     depth: int
     score_kind: ScoreKind
     score_value: int
     pv: tuple[str, ...]
+    wdl: WDL | None = None
 
 
 @dataclass(frozen=True)
@@ -154,6 +200,7 @@ class CandidateLine:
     evaluation: Evaluation
     moves: tuple[LineMove, ...]
     tactical_events: tuple[TacticalEvent, ...] = ()
+    wdl: WDL | None = None
 
 
 @dataclass(frozen=True)
@@ -167,6 +214,47 @@ class MoveAssessment:
     actual_evaluation: Evaluation | None
     is_forced: bool
     terminal: TerminalResult | None
+
+
+@dataclass(frozen=True)
+class AnalysisMetadata:
+    schema_version: int
+    rules_version: str
+    depth: int
+    multipv: int
+    wdl_status: WDLStatus
+
+
+@dataclass(frozen=True)
+class MoveAssessmentV2:
+    move_class: MoveClass
+    tags: tuple[AnalysisTag, ...]
+    loss_pct: float
+    win_before_S: float
+    win_after_S: float
+    wdl_before_S: tuple[float, float, float] | None
+    wdl_after_S: tuple[float, float, float] | None
+    turning_score: float | None
+    turning_level: TurningLevel
+    possible_decisive_turn: bool
+    delta_cp: int | None
+    eval_before_cp_S: int | None
+    eval_after_cp_S: int | None
+    mate_before_S: int | None
+    mate_after_S: int | None
+    second_best_loss_pct: float | None
+    is_key: bool
+    key_reasons: tuple[str, ...]
+    cpl: int | None
+    mate_loss: bool
+    is_forced: bool
+    only_legal_move: bool
+    best_move: LineMove
+    actual_move: LineMove
+    best_evaluation: Evaluation
+    actual_evaluation: Evaluation | None
+    terminal: TerminalResult | None
+    metadata: AnalysisMetadata
 
 
 def parse_analysis_fen(value: str) -> chess.Board:
@@ -434,6 +522,7 @@ def candidate_lines(
                 ),
                 moves=tuple(moves),
                 tactical_events=tuple(events),
+                wdl=candidate.wdl,
             )
         )
     return tuple(lines)
@@ -567,6 +656,278 @@ def assess_position(
         actual_evaluation=actual_evaluation,
         is_forced=is_forced,
         terminal=terminal,
+    )
+    return before_lines, assessment
+
+
+def _estimated_win_probability(
+    evaluation: Evaluation, mover_is_white: bool
+) -> float:
+    score = _mover_score(evaluation, mover_is_white)
+    if evaluation.kind == "mate":
+        if score > 0:
+            return 1.0
+        if score < 0:
+            return 0.0
+        return 0.0
+    scaled = 0.00368208 * score
+    if scaled >= 0:
+        return 1.0 / (1.0 + math.exp(-scaled))
+    exponential = math.exp(scaled)
+    return exponential / (1.0 + exponential)
+
+
+def line_wdl_status(lines: tuple[CandidateLine, ...]) -> WDLStatus:
+    native = [line.wdl is not None for line in lines]
+    if any(native) and not all(native):
+        raise AnalysisInputError("wdl_source_mismatch")
+    return "native" if native and all(native) else "estimated"
+
+
+def line_win_probability(line: CandidateLine, mover_is_white: bool) -> float:
+    if line.wdl is not None:
+        return line.wdl.win
+    return _estimated_win_probability(line.evaluation, mover_is_white)
+
+
+def _move_class(loss_pct: float) -> MoveClass:
+    if loss_pct < 5.0:
+        return "normal"
+    if loss_pct < 10.0:
+        return "inaccuracy"
+    if loss_pct < 15.0:
+        return "mistake"
+    return "blunder"
+
+
+def _mover_cp(evaluation: Evaluation | None, mover_is_white: bool) -> int | None:
+    if evaluation is None or evaluation.kind != "cp":
+        return None
+    return evaluation.value if mover_is_white else -evaluation.value
+
+
+def _mover_mate(
+    evaluation: Evaluation | None, mover_is_white: bool
+) -> int | None:
+    if evaluation is None or evaluation.kind != "mate":
+        return None
+    return evaluation.value if mover_is_white else -evaluation.value
+
+
+def _mate_state_changed(
+    before: Evaluation,
+    after: Evaluation | None,
+    terminal: TerminalResult | None,
+) -> bool:
+    before_mate = before.kind == "mate"
+    after_mate = after is not None and after.kind == "mate"
+    if terminal is not None and terminal.kind == "checkmate":
+        after_mate = True
+    if before_mate != after_mate:
+        return True
+    return bool(
+        before_mate
+        and after_mate
+        and after is not None
+        and before.value * after.value < 0
+    )
+
+
+def _native_turning_point(
+    before: Evaluation,
+    after: Evaluation | None,
+    wdl_before: WDL,
+    wdl_after: WDL,
+    terminal: TerminalResult | None,
+) -> tuple[float, TurningLevel, bool]:
+    score = (
+        abs(wdl_after.win - wdl_before.win)
+        + abs(wdl_after.draw - wdl_before.draw)
+        + abs(wdl_after.loss - wdl_before.loss)
+    )
+    if _mate_state_changed(before, after, terminal):
+        return score, "decisive", True
+    delta_cp = (
+        abs(after.value - before.value)
+        if after is not None
+        and before.kind == after.kind == "cp"
+        else None
+    )
+    if delta_cp is None:
+        return score, "non_turning", False
+    if score >= 0.40 and delta_cp >= 100:
+        return score, "decisive", True
+    if score >= 0.25 and delta_cp >= 50:
+        return score, "significant", False
+    if score >= 0.15 and delta_cp >= 30:
+        return score, "light", False
+    return score, "non_turning", False
+
+
+def assess_position_v2(
+    fen: str,
+    actual_value: str,
+    before_candidates: list[CandidateInput],
+    after_candidates: list[CandidateInput],
+) -> tuple[tuple[CandidateLine, ...], MoveAssessmentV2]:
+    before_lines, legacy = assess_position(
+        fen, actual_value, before_candidates, after_candidates
+    )
+    root = parse_analysis_fen(fen)
+    mover_is_white = root.turn == chess.WHITE
+    after_lines = (
+        candidate_lines(legacy.actual_move.fen, after_candidates)
+        if legacy.terminal is None
+        else ()
+    )
+    source = line_wdl_status(before_lines)
+    if after_lines and line_wdl_status(after_lines) != source:
+        raise AnalysisInputError("wdl_source_mismatch")
+
+    best_line = before_lines[0]
+    best_win = line_win_probability(best_line, mover_is_white)
+    if after_lines:
+        if (
+            source == "native"
+            and after_lines[0].wdl is not None
+        ):
+            actual_win = after_lines[0].wdl.loss
+        else:
+            after_win = line_win_probability(
+                after_lines[0], not mover_is_white
+            )
+            actual_win = 1.0 - after_win
+    elif legacy.terminal is not None and legacy.terminal.kind == "checkmate":
+        mover_won = (
+            (legacy.terminal.winner == "white") == mover_is_white
+        )
+        actual_win = 1.0 if mover_won else 0.0
+    elif legacy.terminal is not None:
+        actual_win = 0.0
+    else:
+        raise AnalysisInputError("invalid_candidate_line")
+
+    loss_raw = max(0.0, (best_win - actual_win) * 100.0)
+    loss_pct = round(loss_raw, 1)
+    if legacy.is_forced:
+        actual_win = best_win
+        loss_raw = 0.0
+        loss_pct = 0.0
+    move_class = _move_class(loss_pct)
+    is_best = legacy.actual_move.uci == legacy.best_move.uci
+    tags: list[AnalysisTag] = []
+    if is_best:
+        tags.append("best")
+
+    second_best_loss: float | None = None
+    if len(before_lines) > 1:
+        second_win = line_win_probability(
+            before_lines[1], mover_is_white
+        )
+        second_best_loss = round(
+            max(0.0, (best_win - second_win) * 100.0), 1
+        )
+        if is_best and second_best_loss >= 10.0:
+            tags.append("great")
+
+    if source == "native":
+        if after_lines:
+            wdl_after = after_lines[0].wdl
+            if wdl_after is None:
+                raise AnalysisInputError("wdl_source_mismatch")
+            mover_wdl_after = wdl_after.reversed()
+        elif legacy.terminal is not None and legacy.terminal.kind == "checkmate":
+            mover_wdl_after = (
+                WDL(1.0, 0.0, 0.0)
+                if (legacy.terminal.winner == "white") == mover_is_white
+                else WDL(0.0, 0.0, 1.0)
+            )
+        elif legacy.terminal is not None:
+            mover_wdl_after = WDL(0.0, 1.0, 0.0)
+        else:
+            raise AnalysisInputError("invalid_candidate_line")
+        wdl_before = best_line.wdl
+        if wdl_before is None:
+            raise AnalysisInputError("wdl_source_mismatch")
+        turning_score, turning_level, possible = _native_turning_point(
+            legacy.best_evaluation,
+            legacy.actual_evaluation,
+            wdl_before,
+            mover_wdl_after,
+            legacy.terminal,
+        )
+        wdl_before_out = wdl_before.as_tuple()
+        wdl_after_out = mover_wdl_after.as_tuple()
+    else:
+        turning_score = None
+        possible = (
+            _mate_state_changed(
+                legacy.best_evaluation,
+                legacy.actual_evaluation,
+                legacy.terminal,
+            )
+            or loss_pct >= 15.0
+        )
+        turning_level = "degraded"
+        wdl_before_out = None
+        wdl_after_out = None
+
+    best_cp = _mover_cp(legacy.best_evaluation, mover_is_white)
+    after_cp = _mover_cp(legacy.actual_evaluation, mover_is_white)
+    delta_cp = (
+        abs(after_cp - best_cp)
+        if best_cp is not None and after_cp is not None
+        else None
+    )
+    key_reasons: list[str] = []
+    if move_class in {"mistake", "blunder"}:
+        key_reasons.append("move_quality")
+    if turning_level in {"light", "significant", "decisive"} or possible:
+        key_reasons.append("turning_point")
+
+    assessment = MoveAssessmentV2(
+        move_class=move_class,
+        tags=tuple(tags),
+        loss_pct=loss_pct,
+        win_before_S=round(best_win, 6),
+        win_after_S=round(actual_win, 6),
+        wdl_before_S=wdl_before_out,
+        wdl_after_S=wdl_after_out,
+        turning_score=(
+            round(turning_score, 3)
+            if turning_score is not None
+            else None
+        ),
+        turning_level=turning_level,
+        possible_decisive_turn=possible,
+        delta_cp=delta_cp,
+        eval_before_cp_S=best_cp,
+        eval_after_cp_S=after_cp,
+        mate_before_S=_mover_mate(
+            legacy.best_evaluation, mover_is_white
+        ),
+        mate_after_S=_mover_mate(
+            legacy.actual_evaluation, mover_is_white
+        ),
+        second_best_loss_pct=second_best_loss,
+        is_key=bool(key_reasons),
+        key_reasons=tuple(key_reasons),
+        cpl=legacy.cpl,
+        mate_loss=legacy.mate_loss,
+        is_forced=legacy.is_forced,
+        only_legal_move=legacy.is_forced,
+        best_move=legacy.best_move,
+        actual_move=legacy.actual_move,
+        best_evaluation=legacy.best_evaluation,
+        actual_evaluation=legacy.actual_evaluation,
+        terminal=legacy.terminal,
+        metadata=AnalysisMetadata(
+            schema_version=ANALYSIS_SCHEMA_VERSION,
+            rules_version=ANALYSIS_RULES_VERSION,
+            depth=ANALYSIS_DEPTH,
+            multipv=max(ANALYSIS_MULTIPV, len(before_lines)),
+            wdl_status=source,
+        ),
     )
     return before_lines, assessment
 

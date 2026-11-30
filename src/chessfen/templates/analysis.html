@@ -47,6 +47,8 @@
 <div
   class="workspace-grid analysis-workspace"
   data-analysis-root
+  data-schema-version="{{ schema_version }}"
+  data-rules-version="{{ rules_version }}"
   data-position-endpoint="/tools/analysis/position"
   data-lines-endpoint="/tools/analysis/lines"
   data-assess-endpoint="/tools/analysis/assess"
@@ -80,6 +82,7 @@
   data-error-invalid-request="{% trans %}The analysis request was invalid. Check the Full FEN and try again.{% endtrans %}"
   data-error-request-too-large="{% trans %}The analysis request is too large.{% endtrans %}"
   data-error-invalid-candidate-line="{% trans %}Stockfish returned a Candidate Line that does not match this Position. Restart the analysis.{% endtrans %}"
+  data-error-wdl-source-mismatch="{% trans %}Stockfish returned mixed WDL evidence. Restart the analysis in estimated mode.{% endtrans %}"
   data-error-network="{% trans %}Could not reach the local analysis service. Try again.{% endtrans %}"
   data-error-engine="{% trans %}Stockfish could not start or stopped unexpectedly. Reload the page and check that this browser supports Web Workers and WebAssembly.{% endtrans %}"
   data-side-white="{% trans %}White{% endtrans %}"
@@ -91,16 +94,20 @@
   data-terminal-stalemate="{% trans %}Draw by stalemate.{% endtrans %}"
   data-terminal-insufficient-material="{% trans %}Draw by insufficient material.{% endtrans %}"
   data-terminal-seventyfive-moves="{% trans %}Draw by the seventy-five-move rule.{% endtrans %}"
-  data-quality-best="{% trans %}Best{% endtrans %}"
-  data-quality-excellent="{% trans %}Excellent{% endtrans %}"
-  data-quality-good="{% trans %}Good{% endtrans %}"
-  data-quality-inaccuracy="{% trans %}Inaccuracy{% endtrans %}"
-  data-quality-mistake="{% trans %}Mistake{% endtrans %}"
-  data-quality-blunder="{% trans %}Blunder{% endtrans %}"
-  data-quality-forced="{% trans %}Forced{% endtrans %}"
-  data-label-centipawn-loss="{% trans %}Centipawn loss{% endtrans %}"
   data-label-mate-loss="{% trans %}Mate loss{% endtrans %}"
-  data-label-yes="{% trans %}Yes{% endtrans %}"
+  data-move-class-inaccuracy="{% trans %}Inaccuracy{% endtrans %}"
+  data-move-class-mistake="{% trans %}Mistake{% endtrans %}"
+  data-move-class-blunder="{% trans %}Blunder{% endtrans %}"
+  data-tag-best="{% trans %}Best{% endtrans %}"
+  data-tag-great="{% trans %}Great{% endtrans %}"
+  data-turning-non-turning="{% trans %}Non-turning{% endtrans %}"
+  data-turning-light="{% trans %}Light{% endtrans %}"
+  data-turning-significant="{% trans %}Significant{% endtrans %}"
+  data-turning-decisive="{% trans %}Decisive{% endtrans %}"
+  data-turning-degraded="{% trans %}Degraded{% endtrans %}"
+  data-label-native-wdl="{% trans %}Native WDL evidence{% endtrans %}"
+  data-label-estimated-wdl="{% trans %}Estimated WDL evidence{% endtrans %}"
+  data-label-possible-decisive="{% trans %}Possible decisive change{% endtrans %}"
 >
   <section class="tool-panel">
     <p class="eyebrow" aria-hidden="true">01 / SOURCE</p>
@@ -164,6 +171,8 @@
         </div>
       </dl>
       <p class="field-hint">{% trans %}Positive Evaluation favors White; negative favors Black.{% endtrans %}</p>
+      <p class="analysis-evidence" data-analysis-evidence hidden aria-live="polite"></p>
+      <p class="field-hint" data-analysis-provenance hidden></p>
 
       <p class="analysis-terminal" data-analysis-terminal hidden></p>
 
@@ -184,9 +193,20 @@
           <dl class="analysis-assessment-facts">
             <div><dt>{% trans %}Actual move{% endtrans %}</dt><dd data-assessment-actual></dd></div>
             <div><dt>{% trans %}Best move{% endtrans %}</dt><dd data-assessment-best></dd></div>
-            <div><dt>{% trans %}Move quality{% endtrans %}</dt><dd data-assessment-quality></dd></div>
-            <div><dt data-assessment-loss-label>{% trans %}Centipawn loss{% endtrans %}</dt><dd data-assessment-cpl></dd></div>
+            <div><dt>{% trans %}Move class{% endtrans %}</dt><dd data-assessment-quality></dd></div>
+            <div><dt>{% trans %}Tags{% endtrans %}</dt><dd data-assessment-tags></dd></div>
+            <div><dt>{% trans %}Win-rate loss{% endtrans %}</dt><dd data-assessment-loss-pct></dd></div>
+            <div><dt>CPL</dt><dd data-assessment-cpl></dd></div>
+            <div><dt>{% trans %}Turning Point{% endtrans %}</dt><dd data-assessment-turning></dd></div>
+            <div><dt>{% trans %}Evidence{% endtrans %}</dt><dd data-assessment-evidence></dd></div>
           </dl>
+          <p class="field-hint">{% trans %}WDL is shown from the assessed mover's perspective.{% endtrans %}</p>
+          <dl class="analysis-assessment-facts" data-assessment-wdl hidden>
+            <div><dt>{% trans %}WDL before{% endtrans %}</dt><dd data-assessment-wdl-before></dd></div>
+            <div><dt>{% trans %}WDL after{% endtrans %}</dt><dd data-assessment-wdl-after></dd></div>
+          </dl>
+          <p class="field-hint" data-assessment-turning-note hidden></p>
+          <p class="field-hint" data-assessment-only-legal hidden>{% trans %}Only one legal move was available.{% endtrans %}</p>
           <p class="analysis-terminal" data-assessment-outcome hidden></p>
           <p class="field-label">{% trans %}After Position{% endtrans %}</p>
           <pre class="analysis-after-fen" data-assessment-after-fen></pre>

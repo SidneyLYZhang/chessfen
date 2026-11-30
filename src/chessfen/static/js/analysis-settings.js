@@ -1,14 +1,11 @@
 "use strict";
 
-import {
-  SEARCH_PRESETS,
-  workspaceIsActive,
-} from "/static/js/analysis-workspace.js";
+import { workspaceIsActive } from "/static/js/analysis-workspace.js";
 import { loadLlmProfile } from "/static/js/analysis-llm.js";
 import { readMessages } from "/static/js/ui-messages.js";
 
 const STORAGE_KEY = "chessfen.analysis.settings.v1";
-const DEFAULTS = { preset: "standard", multipv: 3, resource: "lite" };
+const DEFAULTS = { multipv: 3, resource: "lite" };
 
 function readStoredSettings() {
   try {
@@ -22,9 +19,6 @@ function readStoredSettings() {
 export function loadAnalysisSettings() {
   const stored = readStoredSettings();
   return {
-    preset: Object.hasOwn(SEARCH_PRESETS, stored.preset)
-      ? stored.preset
-      : DEFAULTS.preset,
     multipv:
       Number.isInteger(stored.multipv) && stored.multipv >= 1 && stored.multipv <= 5
         ? stored.multipv
@@ -41,22 +35,10 @@ function saveSettings(settings) {
   }
 }
 
-export function searchOptions(settings) {
-  const preset = Object.hasOwn(SEARCH_PRESETS, settings.preset)
-    ? SEARCH_PRESETS[settings.preset]
-    : SEARCH_PRESETS.standard;
-  return {
-    multipv: settings.multipv,
-    depth: preset.depth,
-    movetime: preset.movetime,
-  };
-}
-
 export function bindAnalysisSettings(root, onChange, beforeChange = null) {
   if (!root) {
     return null;
   }
-  const preset = root.querySelector("[data-setting-preset]");
   const multipv = root.querySelector("[data-setting-multipv]");
   const resource = root.querySelector("[data-setting-resource]");
   const warning = root.querySelector("[data-setting-resource-warning]");
@@ -64,7 +46,6 @@ export function bindAnalysisSettings(root, onChange, beforeChange = null) {
   let settings = loadAnalysisSettings();
 
   function paint() {
-    preset.value = settings.preset;
     multipv.value = String(settings.multipv);
     resource.value = settings.resource;
     warning.hidden = settings.resource !== "full";
@@ -78,7 +59,6 @@ export function bindAnalysisSettings(root, onChange, beforeChange = null) {
 
   function changed() {
     const next = {
-      preset: preset.value,
       multipv: Number.parseInt(multipv.value, 10),
       resource: resource.value === "full" ? "full" : "lite",
     };
@@ -92,7 +72,6 @@ export function bindAnalysisSettings(root, onChange, beforeChange = null) {
     onChange?.(settings);
   }
 
-  preset.addEventListener("change", changed);
   multipv.addEventListener("change", changed);
   resource.addEventListener("change", changed);
   paint();

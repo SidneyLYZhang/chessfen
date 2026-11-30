@@ -988,8 +988,8 @@ msgstr "棋盘不可用。"
 msgid "Evaluation graph"
 msgstr "评估曲线"
 
-msgid "Search preset"
-msgstr "搜索档位"
+msgid "Search depth"
+msgstr "搜索深度"
 
 msgid "Fast"
 msgstr "快速"
@@ -1708,6 +1708,66 @@ msgstr "分析"
 
 msgid "Current result"
 msgstr "当前结果"
+
+msgid "Move class"
+msgstr "着法类别"
+
+msgid "Tags"
+msgstr "标签"
+
+msgid "Win-rate loss"
+msgstr "胜率损失"
+
+msgid "Turning Point"
+msgstr "转折点"
+
+msgid "Evidence"
+msgstr "证据"
+
+msgid "WDL before"
+msgstr "走前 WDL"
+
+msgid "WDL after"
+msgstr "走后 WDL"
+
+msgid "WDL is shown from the assessed mover's perspective."
+msgstr "WDL 按被评估走棋方的视角显示。"
+
+msgid "Only one legal move was available."
+msgstr "该局面只有一步合法着法。"
+
+msgid "Native WDL evidence"
+msgstr "原生 WDL 证据"
+
+msgid "Estimated WDL evidence"
+msgstr "估算 WDL 证据"
+
+msgid "Possible decisive change"
+msgstr "可能的决定性变化"
+
+msgid "Non-turning"
+msgstr "非转折"
+
+msgid "Light"
+msgstr "轻度转折"
+
+msgid "Significant"
+msgstr "显著转折"
+
+msgid "Decisive"
+msgstr "决定性转折"
+
+msgid "Degraded"
+msgstr "降级判断"
+
+msgid "Great"
+msgstr "佳着"
+
+msgid "Stockfish returned mixed WDL evidence. Restart the analysis in estimated mode."
+msgstr "Stockfish 返回了混合的 WDL 证据。请在估算模式下重新分析。"
+
+msgid "Native WDL was unavailable. Estimated WDL evidence is shown."
+msgstr "原生 WDL 不可用，当前显示估算 WDL 证据。"
 
 msgid "Analysis source"
 msgstr "分析来源"

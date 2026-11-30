@@ -344,6 +344,79 @@ def test_real_browser_engine_analyzes_cancels_and_restarts(
     assert console_errors == []
 
 
+def test_browser_engine_uses_fixed_depth_three_multipv_and_wdl(
+    browser_page: Page, live_analysis_url: str
+) -> None:
+    page = browser_page
+    page.add_init_script(
+        """(() => {
+          const NativeWorker = window.Worker;
+          window.__analysisWorkerMessages = [];
+          window.Worker = class extends NativeWorker {
+            constructor(url, options) {
+              super(url, options);
+              const nativePost = this.postMessage.bind(this);
+              this.postMessage = (message, ...args) => {
+                if (typeof message === "string") {
+                  window.__analysisWorkerMessages.push(message);
+                }
+                return nativePost(message, ...args);
+              };
+            }
+          };
+        })()"""
+    )
+    page.goto(f"{live_analysis_url}/analysis")
+    page.locator("[data-setting-multipv]").select_option("1")
+    page.locator("#analysis-fen").fill(_START_FEN)
+    page.get_by_role("button", name="Start analysis").click()
+    expect(page.locator("[data-analysis-status]")).to_contain_text(
+        "Analysis complete", timeout=30_000
+    )
+
+    messages = page.evaluate("() => window.__analysisWorkerMessages")
+    assert "setoption name UCI_ShowWDL value true" in messages
+    assert "setoption name MultiPV value 3" in messages
+    assert "go depth 18" in messages
+    assert not any("movetime" in message for message in messages)
+    expect(page.locator("[data-candidate-line]")).to_have_count(1)
+
+
+def test_browser_falls_back_to_estimated_evidence_without_native_wdl(
+    browser_page: Page, live_analysis_url: str
+) -> None:
+    page = browser_page
+
+    def discard_wdl(route) -> None:
+        body = route.request.post_data_json
+        for key in ("lines", "after_lines"):
+            for line in body.get(key, []):
+                line["wdl"] = None
+        route.continue_(post_data=json.dumps(body))
+
+    page.route("**/tools/analysis/assess", discard_wdl)
+    page.goto(f"{live_analysis_url}/analysis")
+    page.locator("#analysis-fen").fill(_START_FEN)
+    page.locator("#analysis-move").fill("e4")
+    page.get_by_role("button", name="Start analysis").click()
+    expect(page.locator("[data-analysis-status]")).to_contain_text(
+        "Analysis complete", timeout=30_000
+    )
+
+    expect(page.locator("[data-analysis-evidence]")).to_have_text(
+        "Estimated WDL evidence"
+    )
+    _select_analysis_tab(page, "assessment")
+    expect(page.locator("[data-assessment-evidence]")).to_have_text(
+        "Estimated WDL evidence"
+    )
+    expect(page.locator("[data-assessment-wdl]")).to_be_hidden()
+    expect(page.locator("[data-assessment-turning]")).to_contain_text(
+        "Degraded"
+    )
+    page.unroute("**/tools/analysis/assess", discard_wdl)
+
+
 def test_browser_names_the_mating_side_for_a_mate_evaluation(
     browser_page: Page, live_analysis_url: str
 ) -> None:
@@ -404,11 +477,33 @@ def test_browser_labels_a_mate_loss_without_a_fake_centipawn_value(
             content_type="application/json",
             body=json.dumps(
                 {
+                    "schema_version": 2,
+                    "rules_version": "wdl-2026-11-27",
+                    "wdl_status": "estimated",
                     "lines": [line],
                     "assessment": {
-                        "quality": "blunder",
+                        "move_class": "blunder",
+                        "tags": [],
+                        "loss_pct": 50.0,
+                        "win_before_S": 0.5,
+                        "win_after_S": 0.0,
+                        "wdl_before_S": None,
+                        "wdl_after_S": None,
+                        "turning_score": None,
+                        "turning_level": "degraded",
+                        "possible_decisive_turn": True,
+                        "delta_cp": None,
+                        "eval_before_cp_S": 0,
+                        "eval_after_cp_S": None,
+                        "mate_before_S": None,
+                        "mate_after_S": -2,
+                        "second_best_loss_pct": None,
+                        "is_key": True,
+                        "key_reasons": ["move_quality", "turning_point"],
                         "cpl": None,
                         "mate_loss": True,
+                        "is_forced": False,
+                        "only_legal_move": False,
                         "best_move": {
                             "uci": "d2d4",
                             "san": "d4",
@@ -429,8 +524,14 @@ def test_browser_labels_a_mate_loss_without_a_fake_centipawn_value(
                             "value": -2,
                             "text": "-M2",
                         },
-                        "is_forced": False,
                         "terminal": None,
+                        "metadata": {
+                            "schema_version": 2,
+                            "rules_version": "wdl-2026-11-27",
+                            "depth": 18,
+                            "multipv": 3,
+                            "wdl_status": "estimated",
+                        },
                     },
                 }
             ),
@@ -445,10 +546,21 @@ def test_browser_labels_a_mate_loss_without_a_fake_centipawn_value(
             "Analysis complete", timeout=30_000
         )
         _select_analysis_tab(page, "assessment")
-        expect(page.locator("[data-assessment-loss-label]")).to_have_text(
+        expect(page.locator("[data-assessment-cpl]")).to_have_text(
             "Mate loss"
         )
-        expect(page.locator("[data-assessment-cpl]")).to_have_text("Yes")
+        expect(page.locator("[data-assessment-loss-pct]")).to_have_text(
+            "50.0%"
+        )
+        expect(page.locator("[data-assessment-evidence]")).to_have_text(
+            "Estimated WDL evidence"
+        )
+        expect(page.locator("[data-assessment-turning]")).to_have_text(
+            "Degraded"
+        )
+        expect(
+            page.locator("[data-assessment-turning-note]")
+        ).to_be_visible()
     finally:
         page.unroute("**/tools/analysis/assess", mate_loss_assessment)
 
@@ -489,13 +601,32 @@ def test_browser_assesses_an_actual_move_and_shows_its_facts(
     expect(page.locator("[data-analysis-status]")).to_contain_text(
         "Analysis complete", timeout=30_000
     )
+    expect(page.locator("[data-analysis-evidence]")).to_have_text(
+        "Native WDL evidence"
+    )
     _select_analysis_tab(page, "assessment")
     assessment = page.locator("[data-analysis-assessment]")
     expect(assessment).to_be_visible()
     expect(page.locator("[data-assessment-actual]")).to_have_text("e4 (e2e4)")
     expect(page.locator("[data-assessment-best]")).not_to_be_empty()
-    expect(page.locator("[data-assessment-quality]")).not_to_be_empty()
+    expect(page.locator("[data-assessment-quality]")).to_have_text("")
+    expect(page.locator("[data-assessment-tags]")).to_have_text("Best")
+    expect(page.locator("[data-assessment-loss-pct]")).to_have_text(
+        re.compile(r"^\d+\.\d%$")
+    )
     expect(page.locator("[data-assessment-cpl]")).to_have_text(re.compile(r"^\d+$"))
+    expect(page.locator("[data-assessment-evidence]")).to_have_text(
+        "Native WDL evidence"
+    )
+    expect(page.locator("[data-assessment-wdl]")).to_be_visible()
+    expect(page.locator("[data-assessment-wdl-before]")).to_contain_text("W ")
+    expect(page.locator("[data-assessment-turning]")).not_to_be_empty()
+    expect(page.locator("[data-analysis-provenance]")).to_contain_text(
+        "Stockfish 19"
+    )
+    expect(page.locator("[data-analysis-provenance]")).to_contain_text(
+        "depth 18"
+    )
     expect(page.locator("[data-assessment-after-fen]")).to_have_text(
         _AFTER_E4_FEN
     )
@@ -523,7 +654,8 @@ def test_browser_shows_terminal_outcome_for_an_actual_move(
     expect(page.locator("[data-assessment-actual]")).to_have_text(
         "Qh4# (d8h4)"
     )
-    expect(page.locator("[data-assessment-quality]")).to_have_text("Best")
+    expect(page.locator("[data-assessment-quality]")).to_have_text("")
+    expect(page.locator("[data-assessment-tags]")).to_have_text("Best")
     expect(page.locator("[data-assessment-outcome]")).to_have_text(
         "Checkmate — Black wins."
     )
@@ -543,7 +675,9 @@ def test_browser_marks_a_forced_actual_move(
         "Analysis complete", timeout=30_000
     )
     _select_analysis_tab(page, "assessment")
-    expect(page.locator("[data-assessment-quality]")).to_have_text("Forced")
+    expect(page.locator("[data-assessment-quality]")).to_have_text("")
+    expect(page.locator("[data-assessment-tags]")).to_have_text("Best")
+    expect(page.locator("[data-assessment-only-legal]")).to_be_visible()
     expect(page.locator("[data-assessment-cpl]")).to_have_text("0")
     expect(page.locator("[data-assessment-outcome]")).to_have_text(
         "Draw by insufficient material."
@@ -796,16 +930,15 @@ def test_browser_cancels_and_continues_a_game_queue(
     expect(page.locator("[data-game-quality]")).not_to_be_empty()
 
 
-def test_browser_applies_local_multipv_preset_and_resource_settings(
+def test_browser_applies_local_multipv_and_resource_settings(
     browser_page: Page, live_analysis_url: str
 ) -> None:
     page = browser_page
     page.goto(f"{live_analysis_url}/analysis")
     page.evaluate("window.chessfenUiMarker = 42")
     page.locator("[data-setting-multipv]").select_option("1")
-    page.locator("[data-setting-preset]").select_option("fast")
     expect(page.locator("[data-engine-runtime]")).to_contain_text(
-        "checking runtime · fast"
+        "checking runtime · depth 18"
     )
     page.locator("#analysis-fen").fill(_START_FEN)
     page.get_by_role("button", name="Start analysis").click()
@@ -813,7 +946,7 @@ def test_browser_applies_local_multipv_preset_and_resource_settings(
         "Analysis complete", timeout=30_000
     )
     expect(page.locator("[data-engine-runtime]")).to_contain_text(
-        "multithreaded · fast"
+        "multithreaded · depth 18"
     )
     expect(page.locator("[data-candidate-line]")).to_have_count(1)
 
@@ -826,7 +959,6 @@ def test_browser_applies_local_multipv_preset_and_resource_settings(
 
     page.locator("[data-setting-resource]").select_option("lite")
     page.locator("[data-setting-multipv]").select_option("3")
-    page.locator("[data-setting-preset]").select_option("standard")
     assert page.evaluate("window.chessfenUiMarker") == 42
 
 
@@ -913,6 +1045,59 @@ def test_browser_migrates_a_legacy_game_workspace_and_offers_resume(
     )
     unified = json.loads(_unified_workspace_record_text(page))
     assert unified["drafts"]["game"]["pgn"].startswith('[White "X"]')
+    assert unified["current"] is None
+
+
+def test_browser_discards_a_saved_pre_v2_position_result(
+    browser_page: Page, live_analysis_url: str
+) -> None:
+    page = browser_page
+    page.goto(f"{live_analysis_url}/analysis")
+    page.wait_for_selector(
+        "[data-analysis-root][data-workspace-ready='true']"
+    )
+    page.evaluate(
+        """async (fen) => {
+          const open = indexedDB.open("chessfen-analysis", 1);
+          const db = await new Promise((resolve, reject) => {
+            open.onsuccess = () => resolve(open.result);
+            open.onerror = () => reject(open.error);
+          });
+          await new Promise((resolve, reject) => {
+            const tx = db.transaction("workspaces", "readwrite");
+            tx.objectStore("workspaces").put({
+              id: "unified-current",
+              version: 2,
+              drafts: {
+                position: { fen, move: "" },
+                game: { pgn: "", gameIndex: "" },
+              },
+              current: {
+                source: "position",
+                input: { fen, move: "" },
+                engine: null,
+                settings: { preset: "standard", multipv: 3, resource: "lite" },
+                status: "complete",
+                result: { position: { fen, board_uri: "" }, lines: [] },
+              },
+            });
+            tx.oncomplete = resolve;
+            tx.onerror = () => reject(tx.error);
+          });
+          db.close();
+        }""",
+        _START_FEN,
+    )
+    page.reload()
+    page.wait_for_selector(
+        "[data-analysis-root][data-workspace-ready='true']"
+    )
+
+    expect(page.locator("[data-analysis-status]")).to_contain_text(
+        "Analysis rules changed"
+    )
+    expect(page.locator("[data-analysis-result]")).to_be_hidden()
+    unified = json.loads(_unified_workspace_record_text(page))
     assert unified["current"] is None
 
 
@@ -1010,18 +1195,33 @@ def test_browser_source_switching_preserves_both_drafts(
 
     page.on("request", track_engine_requests)
     page.goto(f"{live_analysis_url}/analysis?source=game")
+    page.wait_for_function(
+        "() => document.documentElement.dataset.gameWorkspaceReady === 'true'"
+    )
     page.locator("#pgn").fill('[White "Draft"]\n[Black "Game"]\n\n1. e4 *')
     page.get_by_role("link", name="Position analysis").click()
     expect(page).to_have_url(
         f"{live_analysis_url}/analysis?source=position"
     )
+    page.wait_for_selector(
+        "[data-analysis-root][data-workspace-ready='true']"
+    )
     page.locator("#analysis-fen").fill(_START_FEN)
     page.get_by_role("link", name="Game analysis").click()
     expect(page).to_have_url(f"{live_analysis_url}/analysis?source=game")
+    page.wait_for_function(
+        "() => document.documentElement.dataset.gameWorkspaceReady === 'true'"
+    )
     expect(page.locator("#pgn")).to_have_value(
         '[White "Draft"]\n[Black "Game"]\n\n1. e4 *'
     )
     page.get_by_role("link", name="Position analysis").click()
+    expect(page).to_have_url(
+        f"{live_analysis_url}/analysis?source=position"
+    )
+    page.wait_for_selector(
+        "[data-analysis-root][data-workspace-ready='true']"
+    )
     expect(page.locator("#analysis-fen")).to_have_value(_START_FEN)
     assert engine_requests == []
 
@@ -1163,7 +1363,6 @@ def test_browser_migrates_a_legacy_position_workspace_without_reusing_results(
 
     expect(page.locator("#analysis-fen")).to_have_value(_START_FEN)
     expect(page.locator("#analysis-move")).to_have_value("e4")
-    expect(page.locator("[data-setting-preset]")).to_have_value("fast")
     expect(page.locator("[data-setting-multipv]")).to_have_value("2")
     expect(page.locator("[data-setting-resource]")).to_have_value("lite")
     expect(page.locator("[data-analysis-status]")).to_contain_text(
@@ -1405,7 +1604,7 @@ def test_browser_applies_engine_settings_without_page_reload(
         "Analysis complete", timeout=30_000
     )
     before_url = page.url
-    page.locator("[data-setting-preset]").select_option("deep")
+    page.locator("[data-setting-multipv]").select_option("2")
     assert page.url == before_url
     expect(page.locator("[data-analysis-result]")).to_be_hidden()
     expect(page.locator("[data-workspace-status]")).to_contain_text(
@@ -1599,7 +1798,7 @@ def test_browser_localizes_dynamic_analysis_settings_messages(
     expect(page.locator("[data-llm-config-summary]")).to_have_text(
         "尚未配置 LLM Profile。"
     )
-    page.locator("[data-setting-preset]").select_option("fast")
+    page.locator("[data-setting-multipv]").select_option("2")
     expect(page.locator("[data-engine-runtime]")).to_have_text(
         "设置已保存。请重新打开棋局以应用。"
     )
@@ -4882,21 +5081,21 @@ def test_browser_markdown_export_is_localized(
     for fragment in {
         "en": [
             "**Engine:** Stockfish 19",
-            "**Search preset:** standard",
+            "**Search depth:** 18",
             "**MultiPV:** 3",
             "**Provider:** Not available",
             "**Model:** Not available",
         ],
         "zh": [
             "**引擎:** Stockfish 19",
-            "**搜索档位:** standard",
+            "**搜索深度:** 18",
             "**MultiPV:** 3",
             "**Provider:** 暂无",
             "**模型:** 暂无",
         ],
         "de": [
             "**Engine:** Stockfish 19",
-            "**Suchprofil:** standard",
+            "**Suchtiefe:** 18",
             "**MultiPV:** 3",
             "**Provider:** Nicht verfügbar",
             "**Modell:** Nicht verfügbar",
@@ -5587,7 +5786,6 @@ def test_browser_analysis_accessibility_and_mobile_layout(
     expect(page.get_by_role("heading", level=1)).to_have_count(1)
     expect(page.get_by_label("Full FEN")).to_be_visible()
     expect(page.get_by_label("Actual move")).to_be_visible()
-    expect(page.get_by_label("Search preset")).to_be_visible()
     expect(page.locator("#analysis-multipv")).to_be_visible()
     expect(page.get_by_label("Engine resource")).to_be_visible()
     expect(page.locator("[data-llm-config-summary]")).to_have_text(

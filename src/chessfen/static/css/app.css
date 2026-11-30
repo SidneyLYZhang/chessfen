@@ -2469,6 +2469,16 @@ html:has(body.v2) {
   text-transform: uppercase;
 }
 
+.v2 .analysis-evidence {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-left: 2px solid var(--ochre-1);
+  background: var(--paper-1);
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
 .v2 .analysis-workspace [hidden] {
   display: none !important;
 }

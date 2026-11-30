@@ -28,6 +28,8 @@ import { EngineSupervisor, engineCandidates } from "/static/js/analysis.js";
 import { credentialSecurityAvailable } from "/static/js/analysis-credential.js";
 import { readMessages } from "/static/js/ui-messages.js";
 
+const SEARCH_DEPTH = 18;
+
 function initializeGameAnalysis() {
   const root = document.querySelector("[data-game-root]");
   if (!root) {
@@ -164,9 +166,6 @@ function initializeGameAnalysis() {
   const exportText = collectExportText();
   const workspaceRestore = document.querySelector("[data-workspace-restore]");
   const analysisSettings = {
-    preset: ["fast", "standard", "deep"].includes(stored.preset)
-      ? stored.preset
-      : "standard",
     multipv:
       Number.isInteger(stored.multipv) && stored.multipv >= 1 && stored.multipv <= 5
         ? stored.multipv
@@ -197,7 +196,7 @@ function initializeGameAnalysis() {
     runtime.textContent =
       `${label}` +
       (mixed ? ` · ${runtimeText.mixed}` : "") +
-      ` · ${analysisSettings.preset}`;
+      " · depth 18";
   }
   function updateGameTelemetry(info) {
     if (info.depth !== null && info.depth !== undefined) {
@@ -504,9 +503,13 @@ function initializeGameAnalysis() {
       if (token !== selectRequest) {
         return;
       }
-      activeCandidateLines = normalized.lines;
-      normalizedLines.set(ply, activeCandidateLines);
-      normalized.lines.forEach((line, lineIndex) => {
+      const normalizedCandidates = normalized.lines;
+      normalizedLines.set(ply, normalizedCandidates);
+      activeCandidateLines = normalizedCandidates.slice(
+        0,
+        analysisSettings.multipv
+      );
+      activeCandidateLines.forEach((line, lineIndex) => {
         const item = document.createElement("li");
         item.className = "candidate-line";
         const select = document.createElement("button");
@@ -657,8 +660,8 @@ function initializeGameAnalysis() {
       white: exportText.white,
       black: exportText.black,
       engine: root.dataset.engineVersion || "Stockfish 19",
-      preset: analysisSettings.preset,
-      multipv: analysisSettings.multipv,
+      depth: SEARCH_DEPTH,
+      multipv: Math.max(3, analysisSettings.multipv),
       resource: analysisSettings.resource,
       provider:
         storedMeta?.provider || profile?.provider || exportText.not_available,

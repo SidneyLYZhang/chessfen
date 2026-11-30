@@ -67,7 +67,7 @@ The canonical Move Assessment classes: `Normal`, `Inaccuracy`, `Mistake`, and `B
 _Avoid_: unqualified "good move" or "bad move", "Excellent" or "Good" as parallel primary classes
 
 **Great**:
-An optional Game Analysis tag for a Best Ply whose second-ranked Candidate Line loses at least ten percentage points of win probability relative to the best line.
+An optional Analysis tag for a Best Ply in Game Analysis or Position Analysis with a supplied actual move, whose second-ranked Candidate Line loses at least ten percentage points of win probability relative to the best line.
 _Avoid_: "unique best" without a measured gap, treating Great as a primary Move Assessment class
 
 **Miss**:
@@ -91,15 +91,19 @@ The engine's predicted best sequence of Plies after a chosen initial Ply.
 _Avoid_: "mainline" (reserved for the recorded Game), "future moves"
 
 **MultiPV**:
-The Visitor-selected number of Candidate Lines requested for each analyzed Position.
-_Avoid_: "depth", "number of moves"
+The number of ranked Candidate Lines the engine computes for an analyzed Position, with a minimum of three so Best, Great, and second-best comparisons remain available.
+_Avoid_: "depth", "number of moves", using it for the Visitor's Candidate Line display count
+
+**Candidate Line display count**:
+The Visitor-selected number of Candidate Lines rendered in the Analysis workspace. It is independent of the engine's MultiPV and never below one.
+_Avoid_: "engine strength", "MultiPV"
 
 **Key Ply**:
 A Ply that is either a Mistake, a Blunder, or a Light, Significant, or Decisive Turning Point. Key Ply is a navigation and Explanation selection concept, not an additional Move Assessment class.
 _Avoid_: "interesting move" without selection criteria, treating every Key Ply as a Turning Point
 
 **Turning Point**:
-A Ply whose before-and-after WDL distribution and Evaluation change satisfy defined thresholds, or whose mate status changes. Its levels are `Non-turning`, `Light`, `Significant`, and `Decisive`; it is independent of Move quality.
+A Ply whose before-and-after WDL distribution and Evaluation change satisfy defined thresholds, or whose mate status changes. Native levels are `Non-turning`, `Light`, `Significant`, and `Decisive`; estimated WDL reports `Degraded` plus a possible-decisive flag. It is independent of Move quality.
 _Avoid_: unqualified "critical position", "mistake", using a Key Ply heuristic as the sole Turning Point rule
 
 **Explanation**:

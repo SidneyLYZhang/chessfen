@@ -988,8 +988,8 @@ msgstr "Brett nicht verfügbar."
 msgid "Evaluation graph"
 msgstr "Bewertungsdiagramm"
 
-msgid "Search preset"
-msgstr "Suchprofil"
+msgid "Search depth"
+msgstr "Suchtiefe"
 
 msgid "Fast"
 msgstr "Schnell"
@@ -1708,6 +1708,66 @@ msgstr "Analyse"
 
 msgid "Current result"
 msgstr "Aktuelles Ergebnis"
+
+msgid "Move class"
+msgstr "Zugklasse"
+
+msgid "Tags"
+msgstr "Tags"
+
+msgid "Win-rate loss"
+msgstr "Gewinnratenverlust"
+
+msgid "Turning Point"
+msgstr "Wendepunkt"
+
+msgid "Evidence"
+msgstr "Evidenz"
+
+msgid "WDL before"
+msgstr "WDL vorher"
+
+msgid "WDL after"
+msgstr "WDL nachher"
+
+msgid "WDL is shown from the assessed mover's perspective."
+msgstr "WDL wird aus der Sicht des bewerteten Zugführers angezeigt."
+
+msgid "Only one legal move was available."
+msgstr "Nur ein legaler Zug war verfügbar."
+
+msgid "Native WDL evidence"
+msgstr "Native WDL-Evidenz"
+
+msgid "Estimated WDL evidence"
+msgstr "Geschätzte WDL-Evidenz"
+
+msgid "Possible decisive change"
+msgstr "Möglicher entscheidender Wechsel"
+
+msgid "Non-turning"
+msgstr "Kein Wendepunkt"
+
+msgid "Light"
+msgstr "Leichter Wendepunkt"
+
+msgid "Significant"
+msgstr "Deutlicher Wendepunkt"
+
+msgid "Decisive"
+msgstr "Entscheidender Wendepunkt"
+
+msgid "Degraded"
+msgstr "Eingeschränkt"
+
+msgid "Great"
+msgstr "Stark"
+
+msgid "Stockfish returned mixed WDL evidence. Restart the analysis in estimated mode."
+msgstr "Stockfish lieferte gemischte WDL-Evidenz. Starte die Analyse im Schätzmodus neu."
+
+msgid "Native WDL was unavailable. Estimated WDL evidence is shown."
+msgstr "Native WDL war nicht verfügbar. Es wird geschätzte WDL-Evidenz angezeigt."
 
 msgid "Analysis source"
 msgstr "Analysequelle"

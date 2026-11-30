@@ -6,17 +6,23 @@ from urllib.parse import urlsplit
 import chess
 from fastapi import APIRouter, File, Form, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from chessfen.analysis import (
+    ANALYSIS_RULES_VERSION,
+    ANALYSIS_SCHEMA_VERSION,
     AnalysisInputError,
     CandidateInput,
     CandidateLine,
     MoveQuality,
     ScoreKind,
+    WDL,
     analyze_position,
-    assess_position,
+    assess_position_v2,
     candidate_lines,
+    line_wdl_status,
+    line_win_probability,
+    parse_analysis_fen,
     terminal_result,
 )
 from chessfen.analysis_export import (
@@ -58,10 +64,23 @@ class ScoreRequest(BaseModel):
     value: int = Field(ge=-100_000, le=100_000)
 
 
+class WdlRequest(BaseModel):
+    win: float = Field(ge=0, le=1)
+    draw: float = Field(ge=0, le=1)
+    loss: float = Field(ge=0, le=1)
+
+    @model_validator(mode="after")
+    def validate_distribution(self) -> WdlRequest:
+        if abs(self.win + self.draw + self.loss - 1.0) > 1e-6:
+            raise ValueError("invalid_wdl")
+        return self
+
+
 class LineRequest(BaseModel):
     multipv: int = Field(ge=1, le=5)
     depth: int = Field(ge=0, le=200)
     score: ScoreRequest
+    wdl: WdlRequest | list[float] | None = None
     pv: list[str] = Field(min_length=1, max_length=64)
 
 
@@ -138,6 +157,19 @@ class PositionPgnExportRequest(BaseModel):
     )
 
 
+def _wdl_from_request(value: WdlRequest | list[float] | None) -> WDL | None:
+    if value is None:
+        return None
+    try:
+        if isinstance(value, WdlRequest):
+            return WDL(value.win, value.draw, value.loss)
+        if len(value) != 3:
+            raise ValueError("invalid_wdl")
+        return WDL(float(value[0]), float(value[1]), float(value[2]))
+    except (TypeError, ValueError) as exc:
+        raise AnalysisInputError("invalid_candidate_line") from exc
+
+
 def _candidate_inputs(lines: list[LineRequest]) -> list[CandidateInput]:
     return [
         CandidateInput(
@@ -146,24 +178,36 @@ def _candidate_inputs(lines: list[LineRequest]) -> list[CandidateInput]:
             score_kind=line.score.kind,
             score_value=line.score.value,
             pv=tuple(line.pv),
+            wdl=_wdl_from_request(line.wdl),
         )
         for line in lines
     ]
 
 
-def _lines_payload(lines: tuple[CandidateLine, ...]) -> list[dict[str, object]]:
-    return [
-        {
-            "rank": line.rank,
-            "depth": line.depth,
-            "evaluation": asdict(line.evaluation),
-            "moves": [asdict(move) for move in line.moves],
-            "tactical_events": [
-                asdict(event) for event in line.tactical_events
-            ],
-        }
-        for line in lines
-    ]
+def _line_payload(
+    line: CandidateLine, mover_is_white: bool
+) -> dict[str, object]:
+    return {
+        "rank": line.rank,
+        "depth": line.depth,
+        "evaluation": asdict(line.evaluation),
+        "wdl": (
+            list(line.wdl.as_tuple()) if line.wdl is not None else None
+        ),
+        "win_probability": round(
+            line_win_probability(line, mover_is_white), 6
+        ),
+        "moves": [asdict(move) for move in line.moves],
+        "tactical_events": [
+            asdict(event) for event in line.tactical_events
+        ],
+    }
+
+
+def _lines_payload(
+    lines: tuple[CandidateLine, ...], mover_is_white: bool
+) -> list[dict[str, object]]:
+    return [_line_payload(line, mover_is_white) for line in lines]
 
 ANALYSIS_CSP = (
     "default-src 'self'; "
@@ -255,6 +299,8 @@ def analysis_page(request: Request) -> HTMLResponse:
         "analysis.html",
         {
             "source": source,
+            "schema_version": ANALYSIS_SCHEMA_VERSION,
+            "rules_version": ANALYSIS_RULES_VERSION,
             "pgn": "",
             "game_index": "",
             "games": [],
@@ -308,6 +354,8 @@ def _pgn_page(
         "analysis.html",
         {
             "source": "game",
+            "schema_version": ANALYSIS_SCHEMA_VERSION,
+            "rules_version": ANALYSIS_RULES_VERSION,
             "pgn": pgn,
             "game_index": game_index,
             "games": games or [],
@@ -547,6 +595,8 @@ def analysis_position(
         return analysis_error(exc.code)
     return _json_response(
         {
+            "schema_version": ANALYSIS_SCHEMA_VERSION,
+            "rules_version": ANALYSIS_RULES_VERSION,
             "fen": position.fen,
             "side_to_move": position.side_to_move,
             "board_uri": position.board_uri,
@@ -571,9 +621,18 @@ def analysis_lines(request: Request, payload: LinesRequest) -> JSONResponse:
         lines = candidate_lines(
             payload.fen, _candidate_inputs(payload.lines)
         )
+        mover_is_white = parse_analysis_fen(payload.fen).turn == chess.WHITE
+        wdl_status = line_wdl_status(lines)
     except AnalysisInputError as exc:
         return analysis_error(exc.code)
-    return _json_response({"lines": _lines_payload(lines)})
+    return _json_response(
+        {
+            "schema_version": ANALYSIS_SCHEMA_VERSION,
+            "rules_version": ANALYSIS_RULES_VERSION,
+            "wdl_status": wdl_status,
+            "lines": _lines_payload(lines, mover_is_white),
+        }
+    )
 
 
 @router.post("/analysis/assess")
@@ -583,17 +642,21 @@ def analysis_assess(
     if not _is_same_origin(request):
         return analysis_error("invalid_origin", status_code=403)
     try:
-        lines, assessment = assess_position(
+        lines, assessment = assess_position_v2(
             payload.fen,
             payload.move,
             _candidate_inputs(payload.lines),
             _candidate_inputs(payload.after_lines),
         )
+        mover_is_white = parse_analysis_fen(payload.fen).turn == chess.WHITE
     except AnalysisInputError as exc:
         return analysis_error(exc.code)
     return _json_response(
         {
-            "lines": _lines_payload(lines),
+            "schema_version": ANALYSIS_SCHEMA_VERSION,
+            "rules_version": ANALYSIS_RULES_VERSION,
+            "wdl_status": assessment.metadata.wdl_status,
+            "lines": _lines_payload(lines, mover_is_white),
             "assessment": asdict(assessment),
         }
     )

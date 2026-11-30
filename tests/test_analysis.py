@@ -129,6 +129,10 @@ def test_analysis_workbench_is_localized_and_uses_scoped_assets(
     assert "分析规则已升级。请重新分析以刷新结果。" in zh.text
     assert "Die Eingabe wurde geändert." in de.text
     assert "Die Analyseregeln wurden geändert." in de.text
+    assert "胜率损失" in zh.text
+    assert "原生 WDL 证据" in zh.text
+    assert "Gewinnratenverlust" in de.text
+    assert "Native WDL-Evidenz" in de.text
 
 
 def test_unified_analysis_route_replaces_the_old_position_url(
@@ -169,7 +173,6 @@ def test_analysis_workspaces_expose_local_engine_settings(
     for path in ("/analysis", "/tools/analysis/pgn"):
         page = client.get(path, headers=_EN)
 
-        assert 'data-setting-preset' in page.text, path
         assert 'data-setting-multipv' in page.text, path
         assert 'data-setting-resource' in page.text, path
         assert "Stockfish 19 · Lite" in page.text, path
@@ -728,23 +731,448 @@ def test_analysis_engine_assets_are_self_hosted_with_provenance(
 
 
 @pytest.mark.parametrize(
-    ("after_value", "expected_cpl", "expected_quality"),
+    (
+        "after_score",
+        "after_wdl",
+        "expected_turning",
+        "expected_possible",
+    ),
     [
-        (-90, 10, "best"),
-        (-89, 11, "excellent"),
-        (-70, 30, "excellent"),
-        (-49, 51, "good"),
-        (-29, 71, "inaccuracy"),
-        (50, 150, "inaccuracy"),
-        (200, 300, "mistake"),
-        (201, 301, "blunder"),
+        (-20, [0.1, 0.5, 0.4], "non_turning", False),
+        (-30, [0.15, 0.5, 0.35], "light", False),
+        (-50, [0.25, 0.5, 0.25], "significant", False),
+        (-100, [0.4, 0.5, 0.1], "decisive", True),
     ],
 )
-def test_analysis_assessment_uses_the_specified_cpl_bands(
+def test_analysis_assessment_v2_turning_point_boundaries(
     client: TestClient,
-    after_value: int,
-    expected_cpl: int,
-    expected_quality: str,
+    after_score: int,
+    after_wdl: list[float],
+    expected_turning: str,
+    expected_possible: bool,
+) -> None:
+    response = _analysis_post(
+        client,
+        "/tools/analysis/assess",
+        {
+            "fen": _START_FEN,
+            "move": "e2e4",
+            "lines": [
+                {
+                    "multipv": 1,
+                    "depth": 18,
+                    "score": {"kind": "cp", "value": 0},
+                    "wdl": {"win": 0.5, "draw": 0.5, "loss": 0.0},
+                    "pv": ["d2d4"],
+                }
+            ],
+            "after_lines": [
+                {
+                    "multipv": 1,
+                    "depth": 18,
+                    "score": {"kind": "cp", "value": after_score},
+                    "wdl": {
+                        "win": after_wdl[0],
+                        "draw": after_wdl[1],
+                        "loss": after_wdl[2],
+                    },
+                    "pv": ["e7e5"],
+                }
+            ],
+        },
+    )
+
+    assert response.status_code == 200
+    assessment = response.json()["assessment"]
+    assert assessment["turning_level"] == expected_turning
+    assert assessment["possible_decisive_turn"] is expected_possible
+
+
+def test_analysis_assessment_v2_marks_a_native_mate_appearance_decisive(
+    client: TestClient,
+) -> None:
+    response = _analysis_post(
+        client,
+        "/tools/analysis/assess",
+        {
+            "fen": _START_FEN,
+            "move": "e2e4",
+            "lines": [
+                {
+                    "multipv": 1,
+                    "depth": 18,
+                    "score": {"kind": "cp", "value": 0},
+                    "wdl": {"win": 0.5, "draw": 0.5, "loss": 0.0},
+                    "pv": ["d2d4"],
+                }
+            ],
+            "after_lines": [
+                {
+                    "multipv": 1,
+                    "depth": 18,
+                    "score": {"kind": "mate", "value": 2},
+                    "wdl": {"win": 1.0, "draw": 0.0, "loss": 0.0},
+                    "pv": ["e7e5"],
+                }
+            ],
+        },
+    )
+
+    assert response.status_code == 200
+    assessment = response.json()["assessment"]
+    assert assessment["turning_level"] == "decisive"
+    assert assessment["possible_decisive_turn"] is True
+    assert assessment["mate_after_S"] == -2
+    assert assessment["wdl_after_S"] == [0.0, 0.0, 1.0]
+
+
+def test_analysis_assessment_v2_rejects_before_after_source_mismatch(
+    client: TestClient,
+) -> None:
+    response = _analysis_post(
+        client,
+        "/tools/analysis/assess",
+        {
+            "fen": _START_FEN,
+            "move": "e2e4",
+            "lines": [
+                {
+                    "multipv": 1,
+                    "depth": 18,
+                    "score": {"kind": "cp", "value": 20},
+                    "wdl": {"win": 0.4, "draw": 0.5, "loss": 0.1},
+                    "pv": ["d2d4"],
+                }
+            ],
+            "after_lines": [
+                {
+                    "multipv": 1,
+                    "depth": 18,
+                    "score": {"kind": "cp", "value": 0},
+                    "pv": ["e7e5"],
+                }
+            ],
+        },
+    )
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "wdl_source_mismatch"
+
+
+def test_analysis_assessment_v2_uses_the_black_movers_wdl_perspective(
+    client: TestClient,
+) -> None:
+    response = _analysis_post(
+        client,
+        "/tools/analysis/assess",
+        {
+            "fen": _BLACK_TO_MOVE_FEN,
+            "move": "e7e5",
+            "lines": [
+                {
+                    "multipv": 1,
+                    "depth": 18,
+                    "score": {"kind": "cp", "value": 50},
+                    "wdl": {"win": 0.6, "draw": 0.3, "loss": 0.1},
+                    "pv": ["e7e5", "g1f3"],
+                }
+            ],
+            "after_lines": [
+                {
+                    "multipv": 1,
+                    "depth": 18,
+                    "score": {"kind": "cp", "value": 50},
+                    "wdl": {"win": 0.5, "draw": 0.4, "loss": 0.1},
+                    "pv": ["g1f3"],
+                }
+            ],
+        },
+    )
+
+    assert response.status_code == 200
+    assessment = response.json()["assessment"]
+    assert assessment["wdl_before_S"] == [0.6, 0.3, 0.1]
+    assert assessment["wdl_after_S"] == [0.1, 0.4, 0.5]
+    assert assessment["win_before_S"] == 0.6
+    assert assessment["win_after_S"] == 0.1
+    assert assessment["loss_pct"] == 50.0
+    assert assessment["move_class"] == "blunder"
+
+
+def test_analysis_lines_include_schema_v2_wdl_evidence(
+    client: TestClient,
+) -> None:
+    response = _analysis_post(
+        client,
+        "/tools/analysis/lines",
+        {
+            "fen": _START_FEN,
+            "lines": [
+                {
+                    "multipv": 1,
+                    "depth": 18,
+                    "score": {"kind": "cp", "value": 20},
+                    "wdl": {"win": 0.5, "draw": 0.4, "loss": 0.1},
+                    "pv": ["e2e4"],
+                }
+            ],
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["schema_version"] == 2
+    assert payload["wdl_status"] == "native"
+    line = payload["lines"][0]
+    assert line["wdl"] == [0.5, 0.4, 0.1]
+    assert line["win_probability"] == 0.5
+
+
+@pytest.mark.parametrize(
+    ("loss_pct", "expected_class"),
+    [
+        (0.0, "normal"),
+        (4.9, "normal"),
+        (5.0, "inaccuracy"),
+        (9.9, "inaccuracy"),
+        (10.0, "mistake"),
+        (14.9, "mistake"),
+        (15.0, "blunder"),
+    ],
+)
+def test_analysis_assessment_v2_move_class_boundaries(
+    client: TestClient,
+    loss_pct: float,
+    expected_class: str,
+) -> None:
+    after_win = 0.6 - loss_pct / 100.0
+    response = _analysis_post(
+        client,
+        "/tools/analysis/assess",
+        {
+            "fen": _START_FEN,
+            "move": "e2e4",
+            "lines": [
+                {
+                    "multipv": 1,
+                    "depth": 18,
+                    "score": {"kind": "cp", "value": 0},
+                    "wdl": {"win": 0.6, "draw": 0.4, "loss": 0.0},
+                    "pv": ["d2d4"],
+                }
+            ],
+            "after_lines": [
+                {
+                    "multipv": 1,
+                    "depth": 18,
+                    "score": {"kind": "cp", "value": 0},
+                    "wdl": {
+                        "win": 1.0 - after_win,
+                        "draw": 0.0,
+                        "loss": after_win,
+                    },
+                    "pv": ["e7e5"],
+                }
+            ],
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["assessment"]["move_class"] == expected_class
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "expected_level"),
+    [
+        (
+            {"kind": "mate", "value": 3},
+            {"kind": "cp", "value": 0},
+            "decisive",
+        ),
+        (
+            {"kind": "mate", "value": 2},
+            {
+                "kind": "mate",
+                "value": 2,
+                "wdl": {"win": 1.0, "draw": 0.0, "loss": 0.0},
+            },
+            "decisive",
+        ),
+        (
+            {"kind": "mate", "value": 3},
+            {
+                "kind": "mate",
+                "value": -2,
+                "wdl": {"win": 0.0, "draw": 0.0, "loss": 1.0},
+            },
+            "non_turning",
+        ),
+    ],
+)
+def test_analysis_assessment_v2_native_mate_transitions(
+    client: TestClient,
+    before: dict[str, object],
+    after: dict[str, object],
+    expected_level: str,
+) -> None:
+    after_score = after.get("wdl", {"win": 0.5, "draw": 0.5, "loss": 0.0})
+    response = _analysis_post(
+        client,
+        "/tools/analysis/assess",
+        {
+            "fen": _START_FEN,
+            "move": "e2e4",
+            "lines": [
+                {
+                    "multipv": 1,
+                    "depth": 18,
+                    "score": before,
+                    "wdl": {"win": 1.0, "draw": 0.0, "loss": 0.0},
+                    "pv": ["d2d4"],
+                }
+            ],
+            "after_lines": [
+                {
+                    "multipv": 1,
+                    "depth": 18,
+                    "score": {
+                        "kind": after["kind"],
+                        "value": after["value"],
+                    },
+                    "wdl": after_score,
+                    "pv": ["e7e5"],
+                }
+            ],
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["assessment"]["turning_level"] == expected_level
+
+
+def test_analysis_assessment_v2_uses_native_wdl_and_turning_point(
+    client: TestClient,
+) -> None:
+    response = _analysis_post(
+        client,
+        "/tools/analysis/assess",
+        {
+            "fen": _START_FEN,
+            "move": "e2e4",
+            "depth": 18,
+            "multipv": 3,
+            "lines": [
+                {
+                    "multipv": 1,
+                    "depth": 18,
+                    "score": {"kind": "cp", "value": 100},
+                    "wdl": {"win": 0.6, "draw": 0.3, "loss": 0.1},
+                    "pv": ["d2d4", "d7d5"],
+                },
+                {
+                    "multipv": 2,
+                    "depth": 18,
+                    "score": {"kind": "cp", "value": 20},
+                    "wdl": {"win": 0.38, "draw": 0.5, "loss": 0.12},
+                    "pv": ["g1f3", "g8f6"],
+                },
+                {
+                    "multipv": 3,
+                    "depth": 18,
+                    "score": {"kind": "cp", "value": 0},
+                    "wdl": {"win": 0.32, "draw": 0.5, "loss": 0.18},
+                    "pv": ["c2c4", "e7e5"],
+                },
+            ],
+            "after_lines": [
+                {
+                    "multipv": 1,
+                    "depth": 18,
+                    "score": {"kind": "cp", "value": 150},
+                    "wdl": {"win": 0.2, "draw": 0.5, "loss": 0.3},
+                    "pv": ["e7e5"],
+                }
+            ],
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["schema_version"] == 2
+    assert payload["wdl_status"] == "native"
+    assessment = payload["assessment"]
+    assert assessment["move_class"] == "blunder"
+    assert assessment["loss_pct"] == 30.0
+    assert assessment["tags"] == []
+    assert assessment["wdl_before_S"] == [0.6, 0.3, 0.1]
+    assert assessment["wdl_after_S"] == [0.3, 0.5, 0.2]
+    assert assessment["win_before_S"] == 0.6
+    assert assessment["win_after_S"] == 0.3
+    assert assessment["turning_score"] == 0.6
+    assert assessment["turning_level"] == "decisive"
+    assert assessment["possible_decisive_turn"] is True
+    assert assessment["delta_cp"] == 250
+    assert assessment["second_best_loss_pct"] == 22.0
+    assert assessment["best_move"]["san"] == "d4"
+    assert assessment["actual_move"]["san"] == "e4"
+    assert assessment["cpl"] == 250
+
+
+def test_analysis_assessment_v2_marks_best_and_great(
+    client: TestClient,
+) -> None:
+    response = _analysis_post(
+        client,
+        "/tools/analysis/assess",
+        {
+            "fen": _START_FEN,
+            "move": "e2e4",
+            "lines": [
+                {
+                    "multipv": 1,
+                    "depth": 18,
+                    "score": {"kind": "cp", "value": 30},
+                    "wdl": {"win": 0.6, "draw": 0.3, "loss": 0.1},
+                    "pv": ["e2e4", "e7e5"],
+                },
+                {
+                    "multipv": 2,
+                    "depth": 18,
+                    "score": {"kind": "cp", "value": 20},
+                    "wdl": {"win": 0.45, "draw": 0.45, "loss": 0.1},
+                    "pv": ["d2d4", "d7d5"],
+                },
+                {
+                    "multipv": 3,
+                    "depth": 18,
+                    "score": {"kind": "cp", "value": 10},
+                    "wdl": {"win": 0.4, "draw": 0.5, "loss": 0.1},
+                    "pv": ["g1f3", "g8f6"],
+                },
+            ],
+            "after_lines": [
+                {
+                    "multipv": 1,
+                    "depth": 18,
+                    "score": {"kind": "cp", "value": 30},
+                    "wdl": {"win": 0.1, "draw": 0.3, "loss": 0.6},
+                    "pv": ["e7e5"],
+                }
+            ],
+        },
+    )
+
+    assert response.status_code == 200
+    assessment = response.json()["assessment"]
+    assert assessment["move_class"] == "normal"
+    assert assessment["tags"] == ["best", "great"]
+    assert assessment["loss_pct"] == 0.0
+    assert assessment["second_best_loss_pct"] == 15.0
+    assert assessment["is_key"] is False
+
+
+def test_analysis_assessment_v2_estimated_mode_is_degraded(
+    client: TestClient,
 ) -> None:
     response = _analysis_post(
         client,
@@ -764,7 +1192,7 @@ def test_analysis_assessment_uses_the_specified_cpl_bands(
                 {
                     "multipv": 1,
                     "depth": 18,
-                    "score": {"kind": "cp", "value": after_value},
+                    "score": {"kind": "cp", "value": 150},
                     "pv": ["e7e5"],
                 }
             ],
@@ -773,21 +1201,91 @@ def test_analysis_assessment_uses_the_specified_cpl_bands(
 
     assert response.status_code == 200
     payload = response.json()
+    assert payload["schema_version"] == 2
+    assert payload["wdl_status"] == "estimated"
     assessment = payload["assessment"]
-    assert assessment["cpl"] == expected_cpl
-    assert assessment["mate_loss"] is False
-    assert assessment["quality"] == expected_quality
-    assert assessment["best_move"]["san"] == "d4"
-    assert assessment["actual_move"]["san"] == "e4"
-    assert assessment["best_evaluation"] == {
-        "kind": "cp",
-        "value": 100,
-        "text": "+1.00",
-    }
-    assert assessment["actual_evaluation"]["value"] == -after_value
-    assert assessment["actual_move"]["fen"] == _AFTER_E4_FEN
-    assert assessment["terminal"] is None
-    assert assessment["is_forced"] is False
+    assert assessment["wdl_before_S"] is None
+    assert assessment["wdl_after_S"] is None
+    assert assessment["turning_score"] is None
+    assert assessment["turning_level"] == "degraded"
+    assert assessment["win_before_S"] > assessment["win_after_S"]
+    assert assessment["possible_decisive_turn"] is True
+    assert assessment["loss_pct"] >= 15.0
+
+
+def test_analysis_assessment_v2_estimated_below_fifteen_is_not_possible_decisive(
+    client: TestClient,
+) -> None:
+    response = _analysis_post(
+        client,
+        "/tools/analysis/assess",
+        {
+            "fen": _START_FEN,
+            "move": "e2e4",
+            "lines": [
+                {
+                    "multipv": 1,
+                    "depth": 18,
+                    "score": {"kind": "cp", "value": 100},
+                    "pv": ["d2d4"],
+                }
+            ],
+            "after_lines": [
+                {
+                    "multipv": 1,
+                    "depth": 18,
+                    "score": {"kind": "cp", "value": 0},
+                    "pv": ["e7e5"],
+                }
+            ],
+        },
+    )
+
+    assert response.status_code == 200
+    assessment = response.json()["assessment"]
+    assert assessment["turning_level"] == "degraded"
+    assert assessment["possible_decisive_turn"] is False
+    assert assessment["loss_pct"] < 15.0
+
+
+def test_analysis_assessment_v2_rejects_mixed_wdl_sources(
+    client: TestClient,
+) -> None:
+    response = _analysis_post(
+        client,
+        "/tools/analysis/assess",
+        {
+            "fen": _START_FEN,
+            "move": "e2e4",
+            "lines": [
+                {
+                    "multipv": 1,
+                    "depth": 18,
+                    "score": {"kind": "cp", "value": 20},
+                    "wdl": {"win": 0.4, "draw": 0.5, "loss": 0.1},
+                    "pv": ["d2d4"],
+                },
+                {
+                    "multipv": 2,
+                    "depth": 18,
+                    "score": {"kind": "cp", "value": 10},
+                    "pv": ["g1f3"],
+                },
+            ],
+            "after_lines": [
+                {
+                    "multipv": 1,
+                    "depth": 18,
+                    "score": {"kind": "cp", "value": 0},
+                    "wdl": {"win": 0.5, "draw": 0.5, "loss": 0.0},
+                    "pv": ["e7e5"],
+                }
+            ],
+        },
+    )
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "wdl_source_mismatch"
 
 
 def test_analysis_assessment_uses_the_black_movers_perspective(
@@ -821,7 +1319,10 @@ def test_analysis_assessment_uses_the_black_movers_perspective(
     assert response.status_code == 200
     assessment = response.json()["assessment"]
     assert assessment["cpl"] == 250
-    assert assessment["quality"] == "mistake"
+    assert assessment["move_class"] == "blunder"
+    assert assessment["metadata"]["wdl_status"] == "estimated"
+    assert assessment["turning_level"] == "degraded"
+    assert assessment["possible_decisive_turn"] is True
 
 
 def test_analysis_assessment_requires_after_lines_for_a_nonterminal_move(
@@ -872,10 +1373,15 @@ def test_analysis_assessment_marks_a_forced_move_and_draw(
 
     assert response.status_code == 200
     assessment = response.json()["assessment"]
-    assert assessment["quality"] == "forced"
+    assert assessment["move_class"] == "normal"
+    assert assessment["tags"] == ["best"]
+    assert assessment["only_legal_move"] is True
     assert assessment["is_forced"] is True
     assert assessment["cpl"] == 0
     assert assessment["mate_loss"] is False
+    assert assessment["metadata"]["wdl_status"] == "estimated"
+    assert assessment["turning_level"] == "degraded"
+    assert assessment["possible_decisive_turn"] is False
     assert assessment["actual_evaluation"] == {
         "kind": "cp",
         "value": 0,
@@ -942,16 +1448,22 @@ def test_analysis_assessment_is_mate_aware(
     assert lost_mate.status_code == 200
     lost = lost_mate.json()["assessment"]
     assert lost["actual_evaluation"]["text"] == "-M2"
-    assert lost["quality"] == "blunder"
+    assert lost["move_class"] == "blunder"
     assert lost["cpl"] is None
     assert lost["mate_loss"] is True
+    assert lost["mate_after_S"] == -2
+    assert lost["turning_level"] == "degraded"
+    assert lost["possible_decisive_turn"] is True
 
     assert missed_mate.status_code == 200
     missed = missed_mate.json()["assessment"]
     assert missed["best_evaluation"]["text"] == "+M3"
-    assert missed["quality"] == "blunder"
+    assert missed["move_class"] == "blunder"
     assert missed["cpl"] is None
     assert missed["mate_loss"] is True
+    assert missed["mate_before_S"] == 3
+    assert missed["turning_level"] == "degraded"
+    assert missed["possible_decisive_turn"] is True
 
 
 def test_analysis_assessment_recognizes_a_checkmating_move(
@@ -978,10 +1490,13 @@ def test_analysis_assessment_recognizes_a_checkmating_move(
 
     assert response.status_code == 200
     assessment = response.json()["assessment"]
-    assert assessment["quality"] == "best"
+    assert assessment["move_class"] == "normal"
+    assert assessment["tags"] == ["best"]
     assert assessment["cpl"] == 0
     assert assessment["mate_loss"] is False
     assert assessment["actual_evaluation"] is None
+    assert assessment["turning_level"] == "degraded"
+    assert assessment["possible_decisive_turn"] is True
     assert assessment["terminal"] == {
         "kind": "checkmate",
         "winner": "black",

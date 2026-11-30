@@ -164,7 +164,7 @@ export function buildGameMarkdown({
     `## ${text.provenance}`,
     "",
     `- **${text.engine}:** ${provenance.engine}`,
-    `- **${text.preset}:** ${provenance.preset}`,
+    `- **${text.depth}:** ${provenance.depth}`,
     `- **${text.multipv}:** ${provenance.multipv}`,
     `- **${text.resource}:** ${provenance.resource}`,
     `- **${text.provider}:** ${provenance.provider}`,
@@ -198,13 +198,14 @@ export function buildPositionMarkdown({
     "",
   ];
   if (assessment) {
+    const moveClass = assessment.move_class;
     lines.push(
       `## ${text.actual_move}`,
       "",
       `- **${text.actual_move}:** ${assessment.actual_move?.san || ""}`,
       `- **${text.best_move}:** ${assessment.best_move?.san || ""}`,
       `- **${text.quality}:** ${
-        qualityLabels[assessment.quality] || assessment.quality
+        qualityLabels[moveClass] || "—"
       }`,
       `- **${text.cpl}:** ${assessment.cpl ?? "—"}`,
       ""
@@ -236,7 +237,7 @@ export function buildPositionMarkdown({
     `## ${text.provenance}`,
     "",
     `- **${text.engine}:** ${provenance.engine}`,
-    `- **${text.preset}:** ${provenance.preset}`,
+    `- **${text.depth}:** ${provenance.depth}`,
     `- **${text.multipv}:** ${provenance.multipv}`,
     `- **${text.resource}:** ${provenance.resource}`,
     `- **${text.provider}:** ${provenance.provider}`,

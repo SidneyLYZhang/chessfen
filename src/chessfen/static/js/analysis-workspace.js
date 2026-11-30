@@ -251,26 +251,12 @@ export function workspaceIsActive() {
   return window.localStorage.getItem(ACTIVE_MARKER) === "1";
 }
 
-export const SEARCH_PRESETS = {
-  fast: { depth: 14, movetime: 1000 },
-  standard: { depth: 18, movetime: 2000 },
-  deep: { depth: 22, movetime: 4000 },
-};
-
 export function engineSnapshot(
   settings,
   runtime = "single-threaded",
   mixed = false,
   fallback = false
 ) {
-  const presets = {
-    fast: { depth: 14, movetime: 1000 },
-    standard: { depth: 18, movetime: 2000 },
-    deep: { depth: 22, movetime: 4000 },
-  };
-  const preset = Object.hasOwn(presets, settings.preset)
-    ? settings.preset
-    : "standard";
   return {
     name: "Stockfish",
     version: "19.0.1",
@@ -278,10 +264,9 @@ export function engineSnapshot(
     runtime,
     mixed: Boolean(mixed),
     fallback: Boolean(fallback),
-    preset,
     multipv: settings.multipv,
-    depth: presets[preset].depth,
-    movetime: presets[preset].movetime,
+    engineMultipv: Math.max(3, settings.multipv),
+    depth: 18,
   };
 }
 
@@ -300,9 +285,7 @@ export function engineSettingsCompatible(
     (saved.mixed === true ||
       saved.fallback === true ||
       saved.runtime === current.runtime) &&
-    saved.preset === current.preset &&
     saved.multipv === current.multipv &&
-    saved.depth === current.depth &&
-    saved.movetime === current.movetime
+    saved.depth === current.depth
   );
 }

@@ -11,7 +11,6 @@ import {
   unlockLlm,
 } from "/static/js/analysis-llm.js";
 import {
-  SEARCH_PRESETS,
   clearUnifiedWorkspace,
   engineSettingsCompatible,
   engineSnapshot,
@@ -36,9 +35,7 @@ const STORED = (() => {
   } catch (error) { return {}; }
 })();
 const MULTIPV = Number.isInteger(STORED.multipv) && STORED.multipv >= 1 && STORED.multipv <= 5 ? STORED.multipv : 3;
-const PRESET = Object.hasOwn(SEARCH_PRESETS, STORED.preset) ? SEARCH_PRESETS[STORED.preset] : SEARCH_PRESETS.standard;
-const SEARCH_DEPTH = PRESET.depth;
-const SEARCH_MOVETIME_MS = PRESET.movetime;
+const SEARCH_DEPTH = 18;
 const INIT_TIMEOUT_MS = 30000;
 const STOP_TIMEOUT_MS = 2000;
 const LITE_SINGLE_URL =
@@ -109,11 +106,14 @@ class EngineSupervisor {
     this.candidateIndex = 0;
     this.onInfo = onInfo;
     this.onRuntime = onRuntime;
+    const requested = settings || {};
+    const displayMultipv = Number.isInteger(requested.multipv)
+      ? Math.min(5, Math.max(1, requested.multipv))
+      : MULTIPV;
     this.settings = {
-      multipv: MULTIPV,
+      multipv: displayMultipv,
+      engineMultipv: Math.max(3, displayMultipv),
       depth: SEARCH_DEPTH,
-      movetime: SEARCH_MOVETIME_MS,
-      ...(settings || {}),
     };
     this.mixedRuntime = false;
     this.hasCompletedSearch = false;
@@ -142,7 +142,14 @@ class EngineSupervisor {
       this.fallbackNoticeSent = false;
     }
     if (settings) {
-      this.settings = { ...this.settings, ...settings };
+      const displayMultipv = Number.isInteger(settings.multipv)
+        ? Math.min(5, Math.max(1, settings.multipv))
+        : this.settings.multipv;
+      this.settings = {
+        multipv: displayMultipv,
+        engineMultipv: Math.max(3, displayMultipv),
+        depth: SEARCH_DEPTH,
+      };
     }
     this._terminateWorker();
     return true;
@@ -224,9 +231,7 @@ class EngineSupervisor {
       return;
     }
     this.worker.postMessage(`position fen ${job.fen}`);
-    this.worker.postMessage(
-      `go depth ${this.settings.depth} movetime ${this.settings.movetime}`
-    );
+    this.worker.postMessage(`go depth ${this.settings.depth}`);
   }
 
   _ensureReady() {
@@ -294,7 +299,7 @@ class EngineSupervisor {
       } else {
         const lines = [...job.lines.values()]
           .sort((left, right) => left.multipv - right.multipv)
-          .slice(0, this.settings.multipv);
+          .slice(0, this.settings.engineMultipv);
         if (lines.length === 0) {
           this._finishJob(job, {
             error: new EngineError("Stockfish returned no Candidate Lines."),
@@ -319,8 +324,9 @@ class EngineSupervisor {
       this.initPhase = "ready";
       const candidate = this.candidates[this.candidateIndex];
       this.worker.postMessage(
-        `setoption name MultiPV value ${this.settings.multipv}`
+        `setoption name MultiPV value ${this.settings.engineMultipv}`
       );
+      this.worker.postMessage("setoption name UCI_ShowWDL value true");
       this.worker.postMessage(
         `setoption name Threads value ${candidate.threads}`
       );
@@ -357,6 +363,7 @@ class EngineSupervisor {
       rootMove: null,
       scoreKind: null,
       scoreValue: null,
+      wdl: null,
       pv: [],
     };
     for (let index = 1; index < tokens.length; index += 1) {
@@ -377,6 +384,20 @@ class EngineSupervisor {
         info.scoreKind = tokens[index + 1] || null;
         info.scoreValue = Number.parseInt(tokens[index + 2], 10);
         index += 2;
+      } else if (token === "wdl") {
+        const values = tokens.slice(index + 1, index + 4).map(Number);
+        if (
+          values.length === 3 &&
+          values.every((value) => Number.isInteger(value) && value >= 0) &&
+          values.reduce((sum, value) => sum + value, 0) === 1000
+        ) {
+          info.wdl = {
+            win: values[0] / 1000,
+            draw: values[1] / 1000,
+            loss: values[2] / 1000,
+          };
+        }
+        index += 3;
       } else if (token === "pv") {
         info.pv = tokens.slice(index + 1);
         break;
@@ -413,6 +434,7 @@ class EngineSupervisor {
             kind: info.scoreKind,
             value: info.scoreValue,
           },
+          wdl: info.wdl,
           pv: info.pv,
         });
       }
@@ -551,10 +573,34 @@ function initializeAnalysis() {
   const assessmentActual = root.querySelector("[data-assessment-actual]");
   const assessmentBest = root.querySelector("[data-assessment-best]");
   const assessmentQuality = root.querySelector("[data-assessment-quality]");
-  const assessmentLossLabel = root.querySelector(
-    "[data-assessment-loss-label]"
+  const assessmentTags = root.querySelector("[data-assessment-tags]");
+  const assessmentLossPct = root.querySelector(
+    "[data-assessment-loss-pct]"
   );
   const assessmentCpl = root.querySelector("[data-assessment-cpl]");
+  const assessmentTurning = root.querySelector(
+    "[data-assessment-turning]"
+  );
+  const assessmentEvidence = root.querySelector(
+    "[data-assessment-evidence]"
+  );
+  const assessmentWdl = root.querySelector("[data-assessment-wdl]");
+  const assessmentWdlBefore = root.querySelector(
+    "[data-assessment-wdl-before]"
+  );
+  const assessmentWdlAfter = root.querySelector(
+    "[data-assessment-wdl-after]"
+  );
+  const assessmentTurningNote = root.querySelector(
+    "[data-assessment-turning-note]"
+  );
+  const assessmentOnlyLegal = root.querySelector(
+    "[data-assessment-only-legal]"
+  );
+  const evidenceElement = root.querySelector("[data-analysis-evidence]");
+  const provenanceElement = root.querySelector(
+    "[data-analysis-provenance]"
+  );
   const assessmentOutcome = root.querySelector(
     "[data-assessment-outcome]"
   );
@@ -633,6 +679,7 @@ function initializeAnalysis() {
       invalid_request: root.dataset.errorInvalidRequest,
       request_too_large: root.dataset.errorRequestTooLarge,
       invalid_candidate_line: root.dataset.errorInvalidCandidateLine,
+      wdl_source_mismatch: root.dataset.errorWdlSourceMismatch,
     },
     network: root.dataset.errorNetwork,
     engine: root.dataset.errorEngine,
@@ -651,23 +698,33 @@ function initializeAnalysis() {
       insufficient_material: root.dataset.terminalInsufficientMaterial,
       seventyfive_moves: root.dataset.terminalSeventyfiveMoves,
     },
-    qualities: {
-      best: root.dataset.qualityBest,
-      excellent: root.dataset.qualityExcellent,
-      good: root.dataset.qualityGood,
-      inaccuracy: root.dataset.qualityInaccuracy,
-      mistake: root.dataset.qualityMistake,
-      blunder: root.dataset.qualityBlunder,
-      forced: root.dataset.qualityForced,
+    moveClasses: {
+      normal: "",
+      inaccuracy: root.dataset.moveClassInaccuracy,
+      mistake: root.dataset.moveClassMistake,
+      blunder: root.dataset.moveClassBlunder,
     },
-    centipawnLoss: root.dataset.labelCentipawnLoss,
+    tags: {
+      best: root.dataset.tagBest,
+      great: root.dataset.tagGreat,
+    },
+    turnings: {
+      non_turning: root.dataset.turningNonTurning,
+      light: root.dataset.turningLight,
+      significant: root.dataset.turningSignificant,
+      decisive: root.dataset.turningDecisive,
+      degraded: root.dataset.turningDegraded,
+    },
+    nativeWdl: root.dataset.labelNativeWdl,
+    estimatedWdl: root.dataset.labelEstimatedWdl,
+    possibleDecisive: root.dataset.labelPossibleDecisive,
     mateLoss: root.dataset.labelMateLoss,
-    yes: root.dataset.labelYes,
   };
 
   const numberFormat = new Intl.NumberFormat(document.documentElement.lang);
+  const SCHEMA_VERSION = Number(root.dataset.schemaVersion || 2);
+  const RULES_VERSION = root.dataset.rulesVersion || "";
   const analysisSettings = {
-    preset: Object.hasOwn(SEARCH_PRESETS, STORED.preset) ? STORED.preset : "standard",
     multipv: MULTIPV,
     resource: STORED.resource === "full" ? "full" : "lite",
   };
@@ -695,7 +752,7 @@ function initializeAnalysis() {
     runtimeElement.textContent =
       `${label}` +
       (mixed ? ` · ${runtimeText.mixed}` : "") +
-      ` · ${analysisSettings.preset}`;
+      " · depth 18";
   }
   paintRuntime("checking");
   const engine = new EngineSupervisor(
@@ -723,25 +780,25 @@ function initializeAnalysis() {
       },
       settings: {
         multipv: analysisSettings.multipv,
-        ...SEARCH_PRESETS[analysisSettings.preset],
       },
     }
   );
 
   window.addEventListener("chessfen:analysis-settings-changed", (event) => {
     const next = event.detail || {};
-    if (!["fast", "standard", "deep"].includes(next.preset)) {
+    if (
+      !Number.isInteger(next.multipv) ||
+      !["lite", "full"].includes(next.resource)
+    ) {
       return;
     }
-    analysisSettings.preset = next.preset;
     analysisSettings.multipv = next.multipv;
-    analysisSettings.resource = next.resource === "full" ? "full" : "lite";
+    analysisSettings.resource = next.resource;
     engineCandidatesForSettings = engineCandidates(analysisSettings.resource);
     const applied = engine.configure({
       candidates: engineCandidatesForSettings,
       settings: {
         multipv: analysisSettings.multipv,
-        ...SEARCH_PRESETS[analysisSettings.preset],
       },
     });
     if (!applied) {
@@ -784,6 +841,7 @@ function initializeAnalysis() {
   let busy = false;
   let activeAssessment = null;
   let activeResult = null;
+  let estimatedWdlLocked = false;
   let lastRunInput = null;
   let workspaceRecord = null;
   let workspaceReady = false;
@@ -943,6 +1001,7 @@ function initializeAnalysis() {
       return false;
     }
     showPosition(result.position);
+    setWdlEvidence(result.wdlStatus || null, result.engine);
     if (resultSourceElement) {
       resultSourceElement.textContent = messages.sourcePosition;
     }
@@ -969,9 +1028,6 @@ function initializeAnalysis() {
     if (!saved || typeof saved !== "object") {
       return;
     }
-    const preset = Object.hasOwn(SEARCH_PRESETS, saved.preset)
-      ? saved.preset
-      : analysisSettings.preset;
     const multipv =
       Number.isInteger(saved.multipv) &&
       saved.multipv >= 1 &&
@@ -979,28 +1035,25 @@ function initializeAnalysis() {
         ? saved.multipv
         : analysisSettings.multipv;
     const resource = saved.resource === "full" ? "full" : "lite";
-    analysisSettings.preset = preset;
     analysisSettings.multipv = multipv;
     analysisSettings.resource = resource;
     try {
       window.localStorage.setItem(
         "chessfen.analysis.settings.v1",
-        JSON.stringify({ preset, multipv, resource })
+        JSON.stringify({ multipv, resource })
       );
     } catch (error) {
       /* The migrated record still preserves the draft without storage. */
     }
-    const presetSelect = root.querySelector("[data-setting-preset]");
     const multipvSelect = root.querySelector("[data-setting-multipv]");
     const resourceSelect = root.querySelector("[data-setting-resource]");
-    if (presetSelect) presetSelect.value = preset;
     if (multipvSelect) multipvSelect.value = String(multipv);
     if (resourceSelect) resourceSelect.value = resource;
     engineCandidatesForSettings = engineCandidates(resource);
     engineRuntime = engineCandidatesForSettings[0].runtime;
     engine.configure({
       candidates: engineCandidatesForSettings,
-      settings: { multipv, ...SEARCH_PRESETS[preset] },
+      settings: { multipv },
     });
     paintRuntime("checking");
   }
@@ -1034,6 +1087,23 @@ function initializeAnalysis() {
     }
     const current = record.current;
     if (current?.source !== "position") {
+      setStale(false);
+      return;
+    }
+    if (
+      current.result &&
+      (current.result.schemaVersion !== SCHEMA_VERSION ||
+        current.result.rulesVersion !== RULES_VERSION)
+    ) {
+      workspaceRecord.current = null;
+      await updateUnifiedWorkspace((record) => {
+        record.current = null;
+        return record;
+      });
+      markCurrentResultSource(record.current?.source || null);
+      setStatus("ready");
+      statusElement.textContent = messages.rulesUpdated;
+      setWorkspaceStatus(messages.rulesUpdated, false);
       setStale(false);
       return;
     }
@@ -1197,11 +1267,23 @@ function initializeAnalysis() {
     assessmentActual.textContent = "";
     assessmentBest.textContent = "";
     assessmentQuality.textContent = "";
-    assessmentLossLabel.textContent = messages.centipawnLoss;
+    assessmentTags.textContent = "";
+    assessmentLossPct.textContent = "";
     assessmentCpl.textContent = "";
+    assessmentTurning.textContent = "";
+    assessmentEvidence.textContent = "";
+    assessmentWdl.hidden = true;
+    assessmentWdlBefore.textContent = "";
+    assessmentWdlAfter.textContent = "";
+    assessmentTurningNote.hidden = true;
+    assessmentOnlyLegal.hidden = true;
     assessmentOutcome.textContent = "";
     assessmentOutcome.hidden = true;
     assessmentAfterFen.textContent = "";
+    evidenceElement.hidden = true;
+    evidenceElement.textContent = "";
+    provenanceElement.hidden = true;
+    provenanceElement.textContent = "";
     linesElement.replaceChildren();
     linesSection.hidden = true;
     resetPlayback();
@@ -1243,6 +1325,34 @@ function initializeAnalysis() {
     }
   }
 
+  function evidenceLabel(status) {
+    if (status === "native") {
+      return messages.nativeWdl;
+    }
+    if (status === "estimated") {
+      return messages.estimatedWdl;
+    }
+    return "";
+  }
+
+  function setWdlEvidence(status, provenance = engineProvenance()) {
+    const label = evidenceLabel(status);
+    evidenceElement.textContent = label;
+    evidenceElement.hidden = !label;
+    provenanceElement.textContent = label
+      ? `${provenance.engine} · ${provenance.resource} · ${provenance.runtime} · depth ${provenance.depth} · MultiPV ${provenance.engine_multipv}`
+      : "";
+    provenanceElement.hidden = !label;
+  }
+
+  function formatWdl(wdl) {
+    if (!Array.isArray(wdl) || wdl.length !== 3) {
+      return "—";
+    }
+    const percent = (value) => `${(value * 100).toFixed(1)}%`;
+    return `W ${percent(wdl[0])} · D ${percent(wdl[1])} · L ${percent(wdl[2])}`;
+  }
+
   function renderAssessment(assessment) {
     assessmentSection.hidden = false;
     if (assessmentEmpty) {
@@ -1253,14 +1363,40 @@ function initializeAnalysis() {
     assessmentBest.textContent =
       `${assessment.best_move.san} (${assessment.best_move.uci})`;
     assessmentQuality.textContent =
-      messages.qualities[assessment.quality] || assessment.quality;
+      messages.moveClasses[assessment.move_class] || "";
+    assessmentTags.textContent = (assessment.tags || [])
+      .map((tag) => messages.tags[tag] || tag)
+      .join(" · ");
+    assessmentLossPct.textContent =
+      `${Number(assessment.loss_pct).toFixed(1)}%`;
     if (assessment.mate_loss) {
-      assessmentLossLabel.textContent = messages.mateLoss;
-      assessmentCpl.textContent = messages.yes;
+      assessmentCpl.textContent = messages.mateLoss;
     } else {
-      assessmentLossLabel.textContent = messages.centipawnLoss;
-      assessmentCpl.textContent = String(assessment.cpl);
+      assessmentCpl.textContent =
+        assessment.cpl === null ? "—" : String(assessment.cpl);
     }
+    const turningLabel =
+      messages.turnings[assessment.turning_level] ||
+      assessment.turning_level;
+    assessmentTurning.textContent =
+      assessment.turning_score === null
+        ? turningLabel
+        : `${turningLabel} · ${Number(
+            assessment.turning_score
+          ).toFixed(3)}`;
+    assessmentEvidence.textContent = evidenceLabel(
+      assessment.metadata?.wdl_status
+    );
+    setWdlEvidence(assessment.metadata?.wdl_status);
+    assessmentWdl.hidden = !assessment.wdl_before_S;
+    assessmentWdlBefore.textContent = formatWdl(assessment.wdl_before_S);
+    assessmentWdlAfter.textContent = formatWdl(assessment.wdl_after_S);
+    assessmentTurningNote.textContent = messages.possibleDecisive;
+    assessmentTurningNote.hidden = !(
+      assessment.turning_level === "degraded" &&
+      assessment.possible_decisive_turn
+    );
+    assessmentOnlyLegal.hidden = !assessment.only_legal_move;
     assessmentAfterFen.textContent = assessment.actual_move.fen;
     assessmentOutcome.textContent = terminalText(assessment.terminal);
     assessmentOutcome.hidden = !assessment.terminal;
@@ -1316,8 +1452,8 @@ function initializeAnalysis() {
       activeResult?.summaryMeta || activeResult?.explanationMeta || null;
     return {
       engine: root.dataset.engineVersion || "Stockfish 19",
-      preset: analysisSettings.preset,
-      multipv: analysisSettings.multipv,
+      depth: SEARCH_DEPTH,
+      multipv: Math.max(3, analysisSettings.multipv),
       resource: analysisSettings.resource,
       provider:
         meta?.provider || profile?.provider || exportText.not_available,
@@ -1370,7 +1506,7 @@ function initializeAnalysis() {
     const includeExplanations = exportExplanations.checked;
     const markdown = buildPositionMarkdown({
       text: exportText,
-      qualityLabels: messages.qualities,
+      qualityLabels: messages.moveClasses,
       inputFen: activePosition.fen,
       result: activeResult,
       assessment: activeAssessment,
@@ -1639,7 +1775,54 @@ function initializeAnalysis() {
     return false;
   }
 
-  async function startRun(fen, actualMove) {
+  function candidateWdlStatus(lines) {
+    if (!lines.length) {
+      return "estimated";
+    }
+    const native = lines.filter((line) => line.wdl).length;
+    if (native === 0) {
+      return "estimated";
+    }
+    if (native === lines.length) {
+      return "native";
+    }
+    return "mixed";
+  }
+
+  function runWdlStatus(lineSets) {
+    const statuses = lineSets
+      .filter((lines) => lines && lines.length)
+      .map(candidateWdlStatus);
+    if (statuses.every((status) => status === "native")) {
+      return "native";
+    }
+    return "estimated";
+  }
+
+  function withoutWdl(lines) {
+    return lines.map((line) => ({ ...line, wdl: null }));
+  }
+
+  function displayedLines(lines) {
+    return lines.slice(0, Math.max(1, analysisSettings.multipv));
+  }
+
+  function engineProvenance() {
+    return {
+      engine: root.dataset.engineVersion || "Stockfish 19",
+      resource: analysisSettings.resource,
+      runtime: engineRuntime,
+      depth: SEARCH_DEPTH,
+      engine_multipv: Math.max(3, analysisSettings.multipv),
+      display_multipv: analysisSettings.multipv,
+    };
+  }
+
+  async function startRun(
+    fen,
+    actualMove,
+    estimatedOnly = estimatedWdlLocked
+  ) {
     const runId = (runSequence += 1);
     cancellationRequested = false;
     if (activeAbort) {
@@ -1668,6 +1851,8 @@ function initializeAnalysis() {
       lastRunInput = { fen: position.fen, move: actualMove || "" };
       if (position.terminal) {
         activeResult = {
+          schemaVersion: SCHEMA_VERSION,
+          rulesVersion: RULES_VERSION,
           position,
           lines: [],
           assessment: null,
@@ -1709,26 +1894,52 @@ function initializeAnalysis() {
             return;
           }
         }
+        const wdlStatus = runWdlStatus([
+          beforeResult.lines,
+          afterResult ? afterResult.lines : [],
+        ]);
+        const nativeEvidence = wdlStatus === "native" && !estimatedOnly;
+        if (!nativeEvidence && !estimatedOnly) {
+          estimatedWdlLocked = true;
+          startRun(fen, actualMove, true);
+          return;
+        }
+        if (!nativeEvidence) {
+          setWorkspaceStatus(uiText.estimated_wdl_fallback, false);
+        }
         const assessed = await postJson(
           root.dataset.assessEndpoint,
           {
             fen: position.fen,
             move: position.actual_move.uci,
-            lines: beforeResult.lines,
-            after_lines: afterResult ? afterResult.lines : [],
+            lines: nativeEvidence
+              ? beforeResult.lines
+              : withoutWdl(beforeResult.lines),
+            after_lines:
+              nativeEvidence && afterResult
+                ? afterResult.lines
+                : afterResult
+                  ? withoutWdl(afterResult.lines)
+                  : [],
           },
           controller.signal
         );
         if (stopIfStale(runId)) {
           return;
         }
-        renderLines(assessed.lines);
+        const visibleLines = displayedLines(assessed.lines);
+        setWdlEvidence(assessed.wdl_status);
+        renderLines(visibleLines);
         activeAssessment = assessed.assessment;
         renderAssessment(assessed.assessment);
         activeResult = {
+          schemaVersion: SCHEMA_VERSION,
+          rulesVersion: RULES_VERSION,
           position,
-          lines: assessed.lines,
+          lines: visibleLines,
           assessment: assessed.assessment,
+          wdlStatus: assessed.wdl_status,
+          engine: engineProvenance(),
           explanation: null,
           explanationMeta: null,
           telemetry: {
@@ -1741,19 +1952,40 @@ function initializeAnalysis() {
         explanationSection.hidden = !credentialFeaturesAvailable;
         renderExplanation(null, null);
       } else {
+        const wdlStatus = candidateWdlStatus(beforeResult.lines);
+        const nativeEvidence = wdlStatus === "native" && !estimatedOnly;
+        if (!nativeEvidence && !estimatedOnly) {
+          estimatedWdlLocked = true;
+          startRun(fen, actualMove, true);
+          return;
+        }
+        if (!nativeEvidence) {
+          setWorkspaceStatus(uiText.estimated_wdl_fallback, false);
+        }
         const normalized = await postJson(
           root.dataset.linesEndpoint,
-          { fen: position.fen, lines: beforeResult.lines },
+          {
+            fen: position.fen,
+            lines: nativeEvidence
+              ? beforeResult.lines
+              : withoutWdl(beforeResult.lines),
+          },
           controller.signal
         );
         if (stopIfStale(runId)) {
           return;
         }
-        renderLines(normalized.lines);
+        const visibleLines = displayedLines(normalized.lines);
+        setWdlEvidence(normalized.wdl_status);
+        renderLines(visibleLines);
         activeResult = {
+          schemaVersion: SCHEMA_VERSION,
+          rulesVersion: RULES_VERSION,
           position,
-          lines: normalized.lines,
+          lines: visibleLines,
           assessment: null,
+          wdlStatus: normalized.wdl_status,
+          engine: engineProvenance(),
           explanation: null,
           explanationMeta: null,
           telemetry: {
