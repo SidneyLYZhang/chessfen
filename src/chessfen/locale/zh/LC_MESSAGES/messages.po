@@ -1769,8 +1769,8 @@ msgstr "错失"
 msgid "Stockfish returned mixed WDL evidence. Restart the analysis in estimated mode."
 msgstr "Stockfish 返回了混合的 WDL 证据。请在估算模式下重新分析。"
 
-msgid "Native WDL was unavailable. Estimated WDL evidence is shown."
-msgstr "原生 WDL 不可用，当前显示估算 WDL 证据。"
+msgid "Native WDL was unavailable. Estimated WDL evidence is shown; use Restart to retry native WDL."
+msgstr "原生 WDL 不可用，当前显示估算 WDL 证据；可使用“重新开始”重试原生 WDL。"
 
 msgid "Analysis source"
 msgstr "分析来源"

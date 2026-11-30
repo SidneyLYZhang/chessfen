@@ -1769,8 +1769,8 @@ msgstr "Verpasst"
 msgid "Stockfish returned mixed WDL evidence. Restart the analysis in estimated mode."
 msgstr "Stockfish lieferte gemischte WDL-Evidenz. Starte die Analyse im Schätzmodus neu."
 
-msgid "Native WDL was unavailable. Estimated WDL evidence is shown."
-msgstr "Native WDL war nicht verfügbar. Es wird geschätzte WDL-Evidenz angezeigt."
+msgid "Native WDL was unavailable. Estimated WDL evidence is shown; use Restart to retry native WDL."
+msgstr "Native WDL war nicht verfügbar. Es wird geschätzte WDL-Evidenz angezeigt; nutze Neustart, um native WDL erneut zu versuchen."
 
 msgid "Analysis source"
 msgstr "Analysequelle"

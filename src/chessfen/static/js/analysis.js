@@ -2071,6 +2071,7 @@ function initializeAnalysis() {
         /* A failed old Worker is rebuilt by the new run. */
       }
     }
+    estimatedWdlLocked = false;
     await startRun(fen, actualMove);
   }
 
@@ -2089,6 +2090,7 @@ function initializeAnalysis() {
     ) {
       return;
     }
+    estimatedWdlLocked = false;
     startRun(fen, move);
   });
 
