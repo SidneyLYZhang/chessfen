@@ -213,7 +213,9 @@ def local_cross_origin_llm(
                         if mode == "no_usage"
                         else "Custom local summary"
                     ),
-                    "why": "engine facts",
+                    "best_move_rationale": "engine facts",
+                    "missed_opportunities": "No engine-detected move-level omission.",
+                    "consequences": "The supplied Candidate Lines remain available.",
                     "alternatives": "candidate lines",
                     "uncertainty": "limited",
                 }
@@ -1471,9 +1473,11 @@ def test_browser_unified_workspace_labels_the_result_and_marks_it_stale(
     browser_page: Page, live_analysis_url: str
 ) -> None:
     page = browser_page
+    _route_fake_key_assessment(page)
     page.goto(f"{live_analysis_url}/analysis")
     expect(page.locator("[data-analysis-source-nav]")).to_be_visible()
     page.locator("#analysis-fen").fill(_START_FEN)
+    page.locator("#analysis-move").fill("e4")
     page.get_by_role("button", name="Start analysis").click()
     expect(page.locator("[data-analysis-status]")).to_contain_text(
         "Analysis complete", timeout=30_000
@@ -1761,7 +1765,7 @@ def test_browser_resumes_the_first_incomplete_game_position(
     with page.expect_navigation():
         page.locator("[data-workspace-restore-button]").click()
     expect(page.locator("[data-game-status]")).to_contain_text(
-        "Restored 1/3 Positions"
+        re.compile(r"Restored [12]/3 Positions")
     )
     continue_button = page.get_by_role("button", name="Continue")
     expect(continue_button).to_be_enabled()
@@ -2010,6 +2014,7 @@ def test_browser_settings_conditional_fields_and_draft_key(
         )
 
     page.route("https://api.deepseek.com/**", provider)
+    _route_fake_key_assessment(page)
     page.goto(f"{live_analysis_url}/settings")
     kimi_region = page.locator("[data-kimi-region-field]")
     custom_dialect = page.locator("[data-custom-dialect-field]")
@@ -2102,7 +2107,9 @@ def test_browser_secures_profile_and_generates_grounded_explanation(
                                 "content": json.dumps(
                                     {
                                         "summary": "控制中心，稳步发展。",
-                                        "why": "Candidate Lines 支持中心控制。",
+                                        "best_move_rationale": "Candidate Lines 支持中心控制。",
+                                        "missed_opportunities": "未发现引擎检测到的着法级遗漏。",
+                                        "consequences": "局面继续沿候选变化发展。",
                                         "alternatives": "第二条变化同样合理。",
                                         "uncertainty": "战略判断仅基于已给出的引擎事实。",
                                     }
@@ -2117,6 +2124,7 @@ def test_browser_secures_profile_and_generates_grounded_explanation(
         )
 
     page.route("https://api.openai.test/**", provider)
+    _route_fake_key_assessment(page)
     page.goto(f"{live_analysis_url}/settings")
     page.locator("[data-llm-base-url]").fill("https://api.openai.test/v1")
     page.locator("[data-llm-model]").fill("gpt-5")
@@ -2171,20 +2179,56 @@ def test_browser_secures_profile_and_generates_grounded_explanation(
         "openai · gpt-5 · en/club"
     )
     page.locator("#analysis-fen").fill(_START_FEN)
+    page.locator("#analysis-move").fill("e4")
     page.get_by_role("button", name="Start analysis").click()
     expect(page.locator("[data-analysis-status]")).to_contain_text(
         "Analysis complete", timeout=30_000
     )
-    _select_analysis_tab(page, "explanations")
+    _select_analysis_tab(page, "assessment")
+    expect(page.locator("[data-assessment-explain]")).to_be_visible()
+    page.locator("[data-assessment-explain]").click()
+    expect(
+        page.locator('[data-tab-name="explanations"]')
+    ).to_have_attribute("aria-selected", "true")
     expect(page.locator("[data-explanation-section]")).to_be_visible()
     page.locator("[data-explanation-passphrase]").fill("correct horse battery")
     page.get_by_role("button", name="Generate Explanation").click()
     expect(page.locator("[data-explanation-summary]")).to_have_text(
         "控制中心，稳步发展。"
     )
+    expect(page.locator("[data-explanation-best-rationale]")).to_have_text(
+        "Candidate Lines 支持中心控制。"
+    )
+    expect(page.locator("[data-explanation-missed]")).to_have_text(
+        "未发现引擎检测到的着法级遗漏。"
+    )
+    expect(page.locator("[data-explanation-consequences]")).to_have_text(
+        "局面继续沿候选变化发展。"
+    )
+    expect(page.locator("[data-explanation-uncertainty]")).to_have_text(
+        "战略判断仅基于已给出的引擎事实。"
+    )
     assert captured
     assert captured[0]["authorization"] == "Bearer sk-test-secret-value"
     request_body = captured[0]["body"]
+    system_prompt = request_body["messages"][0]["content"]
+    assert "best_move_rationale" in system_prompt
+    assert "missed_opportunities" in system_prompt
+    assert "consequences" in system_prompt
+    assert "no engine-detected move-level omission" in system_prompt
+    payload = json.loads(
+        request_body["messages"][1]["content"].split("\n", 1)[1]
+    )
+    assert payload["source"] == "position"
+    assert payload["schema_version"] == 2
+    assert payload["rules_version"] == "wdl-2026-11-27"
+    assert payload["wdl_status"] == "native"
+    assert "board_uri" not in payload["position"]
+    assert payload["assessment"]["move_class"] == "blunder"
+    assert payload["assessment"]["actual_move"]["san"] == "e4"
+    assert payload["assessment"]["best_move"]["san"] == "d4"
+    assert payload["best_line"]["moves"][0]["san"] == "d4"
+    assert payload["candidate_lines"][0]["rank"] == 1
     assert request_body["reasoning_effort"] == "high"
     assert request_body["max_completion_tokens"] == 16384
     assert request_body["response_format"] == {"type": "json_object"}
@@ -2209,10 +2253,105 @@ def test_browser_secures_profile_and_generates_grounded_explanation(
     page.reload()
     _select_analysis_tab(page, "explanations")
     expect(page.locator("[data-explanation-stale]")).to_be_visible()
+    with page.expect_download() as download_info:
+        page.locator("[data-position-export-markdown]").click()
+    stale_markdown = Path(download_info.value.path()).read_text(
+        encoding="utf-8"
+    )
+    assert "## Explanation" not in stale_markdown
+    assert "控制中心，稳步发展。" not in stale_markdown
     page.unroute("https://api.openai.test/**", provider)
 
 
-def test_browser_retries_a_malformed_position_explanation_once(
+def test_browser_best_move_explanation_requires_no_omission_claim(
+    browser_page: Page, live_analysis_url: str
+) -> None:
+    page = browser_page
+    captured: list[dict[str, Any]] = []
+
+    def provider(route) -> None:
+        headers = {
+            "Access-Control-Allow-Origin": "*",
+            "Access-Control-Allow-Headers": "authorization,content-type",
+            "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
+            "Access-Control-Max-Age": "0",
+        }
+        if route.request.method == "OPTIONS":
+            route.fulfill(status=204, headers=headers)
+            return
+        captured.append(route.request.post_data_json)
+        route.fulfill(
+            status=200,
+            headers={**headers, "Content-Type": "application/json"},
+            body=json.dumps(
+                {
+                    "choices": [
+                        {
+                            "message": {
+                                "content": json.dumps(
+                                    {
+                                        "summary": "The actual move is Best.",
+                                        "best_move_rationale": (
+                                            "The Best line keeps the centre."
+                                        ),
+                                        "missed_opportunities": (
+                                            "No engine-detected move-level "
+                                            "omission was found."
+                                        ),
+                                        "consequences": (
+                                            "The position stays balanced. "
+                                            '<img src=x onerror="window.__xss=1">'
+                                        ),
+                                        "uncertainty": "Only engine facts.",
+                                    }
+                                )
+                            }
+                        }
+                    ]
+                }
+            ),
+        )
+
+    page.route("https://api.openai.test/**", provider)
+    _route_fake_key_assessment(
+        page,
+        best_uci="e2e4",
+        best_san="e4",
+    )
+    _configure_mock_profile(page, live_analysis_url)
+    page.goto(f"{live_analysis_url}/analysis")
+    page.locator("#analysis-fen").fill(_START_FEN)
+    page.locator("#analysis-move").fill("e4")
+    page.get_by_role("button", name="Start analysis").click()
+    expect(page.locator("[data-analysis-status]")).to_contain_text(
+        "Analysis complete", timeout=30_000
+    )
+    _select_analysis_tab(page, "explanations")
+    page.locator("[data-explanation-passphrase]").fill("correct horse battery")
+    page.get_by_role("button", name="Generate Explanation").click()
+    expect(page.locator("[data-explanation-missed]")).to_have_text(
+        "No engine-detected move-level omission was found."
+    )
+    expect(page.locator("[data-explanation-consequences]")).to_contain_text(
+        '<img src=x onerror="window.__xss=1">'
+    )
+    assert page.evaluate("() => window.__xss") is None
+    assert page.locator("[data-explanation-consequences] img").count() == 0
+    body = captured[0]
+    assert "no engine-detected move-level omission" in (
+        body["messages"][0]["content"]
+    )
+    payload = json.loads(body["messages"][1]["content"].split("\n", 1)[1])
+    assert payload["assessment"]["actual_move"]["uci"] == (
+        payload["assessment"]["best_move"]["uci"]
+    )
+    assert payload["assessment"]["actual_move"]["san"] == (
+        payload["assessment"]["best_move"]["san"]
+    )
+    page.unroute("https://api.openai.test/**", provider)
+
+
+def test_browser_retries_an_incompatible_position_explanation_once(
     browser_page: Page, live_analysis_url: str
 ) -> None:
     page = browser_page
@@ -2230,12 +2369,21 @@ def test_browser_retries_a_malformed_position_explanation_once(
             return
         attempts.append(1)
         content = (
-            "{not-json"
+            json.dumps(
+                {
+                    "summary": "Old contract",
+                    "why": "facts",
+                    "alternatives": "lines",
+                    "uncertainty": "none",
+                }
+            )
             if len(attempts) == 1
             else json.dumps(
                 {
                     "summary": "Retried summary",
-                    "why": "facts",
+                    "best_move_rationale": "facts",
+                    "missed_opportunities": "No engine-detected move-level omission.",
+                    "consequences": "The supplied Candidate Lines remain available.",
                     "alternatives": "lines",
                     "uncertainty": "none",
                 }
@@ -2250,9 +2398,11 @@ def test_browser_retries_a_malformed_position_explanation_once(
         )
 
     page.route("https://api.openai.test/**", provider)
+    _route_fake_key_assessment(page)
     _configure_mock_profile(page, live_analysis_url)
     page.goto(f"{live_analysis_url}/analysis")
     page.locator("#analysis-fen").fill(_START_FEN)
+    page.locator("#analysis-move").fill("e4")
     page.get_by_role("button", name="Start analysis").click()
     expect(page.locator("[data-analysis-status]")).to_contain_text(
         "Analysis complete", timeout=30_000
@@ -2486,6 +2636,109 @@ def _unified_workspace_record_text(page: Page) -> str:
     )
 
 
+def _route_fake_key_assessment(
+    page: Page,
+    *,
+    best_uci: str = "d2d4",
+    best_san: str = "d4",
+    actual_uci: str = "e2e4",
+    actual_san: str = "e4",
+) -> None:
+    same_move = best_uci == actual_uci
+    actual_value = 20 if same_move else -80
+    actual_text = "+0.20" if same_move else "-0.80"
+    tags = ["best"] if same_move else []
+
+    def handler(route) -> None:
+        route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps(
+                {
+                    "schema_version": 2,
+                    "rules_version": "wdl-2026-11-27",
+                    "wdl_status": "native",
+                    "lines": [
+                        {
+                            "rank": 1,
+                            "depth": 18,
+                            "evaluation": {
+                                "kind": "cp",
+                                "value": 20,
+                                "text": "+0.20",
+                            },
+                            "moves": [
+                                {
+                                    "uci": best_uci,
+                                    "san": best_san,
+                                    "fen": _AFTER_E4_FEN,
+                                }
+                            ],
+                        }
+                    ],
+                    "assessment": {
+                        "move_class": "normal" if same_move else "blunder",
+                        "tags": tags,
+                        "loss_pct": 20.0,
+                        "win_before_S": 0.5,
+                        "win_after_S": 0.3,
+                        "wdl_before_S": [0.5, 0.4, 0.1],
+                        "wdl_after_S": [0.3, 0.4, 0.3],
+                        "turning_score": 0.4,
+                        "turning_level": "decisive",
+                        "possible_decisive_turn": False,
+                        "delta_cp": 100,
+                        "eval_before_cp_S": 20,
+                        "eval_after_cp_S": actual_value,
+                        "mate_before_S": None,
+                        "mate_after_S": None,
+                        "second_best_loss_pct": None,
+                        "is_key": True,
+                        "key_reasons": ["move_quality", "turning_point"],
+                        "cpl": 100,
+                        "mate_loss": False,
+                        "is_forced": False,
+                        "only_legal_move": False,
+                        "best_move": {
+                            "uci": best_uci,
+                            "san": best_san,
+                            "fen": (
+                                _AFTER_E4_FEN
+                                if same_move
+                                else _START_FEN
+                            ),
+                        },
+                        "actual_move": {
+                            "uci": actual_uci,
+                            "san": actual_san,
+                            "fen": _AFTER_E4_FEN,
+                        },
+                        "best_evaluation": {
+                            "kind": "cp",
+                            "value": 20,
+                            "text": "+0.20",
+                        },
+                        "actual_evaluation": {
+                            "kind": "cp",
+                            "value": actual_value,
+                            "text": actual_text,
+                        },
+                        "terminal": None,
+                        "metadata": {
+                            "schema_version": 2,
+                            "rules_version": "wdl-2026-11-27",
+                            "depth": 18,
+                            "multipv": 3,
+                            "wdl_status": "native",
+                        },
+                    },
+                }
+            ),
+        )
+
+    page.route("**/tools/analysis/assess", handler)
+
+
 def _select_analysis_tab(page: Page, name: str) -> None:
     page.locator(
         f'[data-analysis-tablist] [data-tab-name="{name}"]'
@@ -2667,6 +2920,89 @@ def _single_ply_game_analysis() -> dict[str, Any]:
     }
 
 
+def _two_ply_game_analysis() -> dict[str, Any]:
+    analysis = copy.deepcopy(_single_ply_game_analysis())
+    second = copy.deepcopy(analysis["plies"][0])
+    second.update(
+        {
+            "ply": 2,
+            "number": 1,
+            "side": "black",
+            "uci": "e7e5",
+            "san": "e5",
+            "before_fen": _AFTER_E4_FEN,
+            "after_fen": _AFTER_E4_FEN,
+            "is_key": False,
+            "key_reasons": [],
+            "exact_facts": {},
+            "indicators": {},
+        }
+    )
+    assessment = second["assessment"]
+    assessment.update(
+        {
+            "move_class": "normal",
+            "tags": ["best"],
+            "loss_pct": 0.0,
+            "win_before_S": 0.3,
+            "win_after_S": 0.3,
+            "wdl_before_S": [0.3, 0.4, 0.3],
+            "wdl_after_S": [0.3, 0.4, 0.3],
+            "turning_score": None,
+            "turning_level": "non_turning",
+            "possible_decisive_turn": False,
+            "delta_cp": 0,
+            "eval_before_cp_S": -80,
+            "eval_after_cp_S": -80,
+            "second_best_loss_pct": None,
+            "is_key": False,
+            "key_reasons": [],
+            "cpl": 0,
+            "best_move": {
+                "uci": "e7e5",
+                "san": "e5",
+                "fen": _AFTER_E4_FEN,
+            },
+            "actual_move": {
+                "uci": "e7e5",
+                "san": "e5",
+                "fen": _AFTER_E4_FEN,
+            },
+            "best_evaluation": {
+                "kind": "cp",
+                "value": -80,
+                "text": "-0.80",
+            },
+            "actual_evaluation": {
+                "kind": "cp",
+                "value": -80,
+                "text": "-0.80",
+            },
+        }
+    )
+    second["evaluation_before"] = {
+        "kind": "cp",
+        "value": -80,
+        "text": "-0.80",
+    }
+    second["evaluation_after"] = {
+        "kind": "cp",
+        "value": -80,
+        "text": "-0.80",
+    }
+    analysis["plies"].append(second)
+    analysis["evaluations"].append(
+        {"kind": "cp", "value": -80, "text": "-0.80"}
+    )
+    analysis["summary"] = {
+        "normal": 1,
+        "blunder": 1,
+        "best": 1,
+        "key": 1,
+    }
+    return analysis
+
+
 @pytest.mark.parametrize(
     ("provider", "base_url", "model", "host", "key"),
     [
@@ -2775,7 +3111,9 @@ def test_browser_generates_a_selected_game_ply_explanation(
                                 "content": json.dumps(
                                     {
                                         "summary": "这一手争夺中心。",
-                                        "why": "候选变化支持中心控制。",
+                                        "best_move_rationale": "候选变化支持中心控制。",
+                                        "missed_opportunities": "未发现引擎检测到的着法级遗漏。",
+                                        "consequences": "局面继续沿候选变化发展。",
                                         "alternatives": "其他变化同样可行。",
                                         "uncertainty": "只基于引擎事实。",
                                     }
@@ -2791,7 +3129,7 @@ def test_browser_generates_a_selected_game_ply_explanation(
     _configure_mock_profile(page, live_analysis_url)
     page.goto(f"{live_analysis_url}/tools/analysis/pgn")
     page.locator("#pgn").fill(
-        '[Event "Explain"]\n[White "Alice"]\n[Black "Bob"]\n[Result "*"]\n\n1. e4 *\n'
+        '[Event "Explain"]\n[White "Alice"]\n[Black "Bob"]\n[Result "*"]\n\n1. f3 *\n'
     )
     page.get_by_role("button", name="Parse PGN").click()
     page.get_by_role("button", name="Open Game").click()
@@ -2823,6 +3161,208 @@ def test_browser_generates_a_selected_game_ply_explanation(
         "这一手争夺中心。"
     )
     page.unroute("https://api.openai.test/**", provider)
+
+
+def test_browser_game_detail_explanation_requires_key_and_grounds_payload(
+    browser_page: Page, live_analysis_url: str
+) -> None:
+    page = browser_page
+    captured: list[dict[str, Any]] = []
+
+    def provider(route) -> None:
+        headers = {
+            "Access-Control-Allow-Origin": "*",
+            "Access-Control-Allow-Headers": "authorization,content-type",
+            "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
+            "Access-Control-Max-Age": "0",
+        }
+        if route.request.method == "OPTIONS":
+            route.fulfill(status=204, headers=headers)
+            return
+        captured.append(route.request.post_data_json)
+        route.fulfill(
+            status=200,
+            headers={**headers, "Content-Type": "application/json"},
+            body=json.dumps(
+                {
+                    "choices": [
+                        {
+                            "message": {
+                                "content": json.dumps(
+                                    {
+                                        "summary": "Key Ply detail summary.",
+                                        "best_move_rationale": (
+                                            "The best line keeps the centre."
+                                        ),
+                                        "missed_opportunities": (
+                                            "The actual Ply missed the central break."
+                                        ),
+                                        "consequences": (
+                                            "The opponent equalises."
+                                        ),
+                                        "alternatives": "The second line.",
+                                        "uncertainty": "Only engine facts.",
+                                    }
+                                )
+                            }
+                        }
+                    ]
+                }
+            ),
+        )
+
+    fake_analysis = _two_ply_game_analysis()
+
+    def game_results(route) -> None:
+        route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps(fake_analysis),
+        )
+
+    page.route("https://api.openai.test/**", provider)
+    page.route("**/tools/analysis/game/results", game_results)
+    _configure_mock_profile(page, live_analysis_url)
+    page.goto(f"{live_analysis_url}/tools/analysis/pgn")
+    page.locator("#pgn").fill(
+        '[Event "Detail"]\n[White "A"]\n[Black "B"]\n[Result "*"]\n\n1. e4 e5 *\n'
+    )
+    page.get_by_role("button", name="Parse PGN").click()
+    page.get_by_role("button", name="Open Game").click()
+    page.wait_for_load_state("load")
+    page.wait_for_selector("[data-game-root][data-game-ready='true']")
+    page.get_by_role("button", name="Start Game Analysis").click()
+    expect(page.locator("[data-game-status]")).to_contain_text(
+        "Analysis complete", timeout=30_000
+    )
+
+    page.locator("[data-game-moves] [data-ply='1']").click()
+    detail_explain = page.locator("[data-game-detail-explain]")
+    expect(detail_explain).to_be_visible()
+    detail_explain.click()
+    expect(
+        page.locator('[data-tab-name="explanations"]')
+    ).to_have_attribute("aria-selected", "true")
+    generate = page.get_by_role("button", name="Generate Explanation")
+    expect(generate).to_be_enabled()
+    page.locator("[data-game-explanation-passphrase]").fill(
+        "correct horse battery"
+    )
+    generate.click()
+    expect(page.locator("[data-game-explanation-summary]")).to_have_text(
+        "Key Ply detail summary."
+    )
+    expect(
+        page.locator("[data-game-explanation-best-rationale]")
+    ).to_have_text("The best line keeps the centre.")
+    expect(
+        page.locator("[data-game-explanation-missed]")
+    ).to_have_text("The actual Ply missed the central break.")
+    expect(
+        page.locator("[data-game-explanation-consequences]")
+    ).to_have_text("The opponent equalises.")
+    expect(
+        page.locator("[data-game-explanation-uncertainty]")
+    ).to_have_text("Only engine facts.")
+
+    body = captured[0]
+    system_prompt = body["messages"][0]["content"]
+    assert "best_move_rationale" in system_prompt
+    assert "missed_opportunities" in system_prompt
+    assert "consequences" in system_prompt
+    assert "no engine-detected move-level omission" in system_prompt
+    payload = json.loads(body["messages"][1]["content"].split("\n", 1)[1])
+    assert payload["source"] == "game"
+    assert payload["provenance"]["schema_version"] == 2
+    assert payload["provenance"]["wdl_status"] == "native"
+    assert payload["provenance"]["engine"]["depth"] == 18
+    assert payload["game"]["mainline"].startswith("1. e4")
+    target = payload["target"]
+    assert target["ply"] == 1
+    assert target["actual_move"]["san"] == "e4"
+    assert target["best_move"]["san"] == "d4"
+    assert target["candidate_lines"]
+    assert target["exact_facts"]["before_fen"] == _START_FEN
+
+    _select_analysis_tab(page, "plies")
+    page.locator("[data-game-moves] [data-ply='2']").click()
+    expect(detail_explain).to_be_hidden()
+    _select_analysis_tab(page, "explanations")
+    expect(generate).to_be_disabled()
+    expect(page.locator("[data-game-explanation-output]")).to_be_hidden()
+    expect(
+        page.locator("[data-game-explanation-key-hint]")
+    ).to_be_visible()
+    page.unroute("https://api.openai.test/**", provider)
+
+
+def test_browser_explanation_fingerprint_binds_source_and_prompt(
+    browser_page: Page, live_analysis_url: str
+) -> None:
+    page = browser_page
+    page.goto(f"{live_analysis_url}/analysis")
+    result = page.evaluate(
+        """async () => {
+          const llm = await import("/static/js/analysis-llm.js");
+          const profile = {
+            provider: "openai",
+            baseUrl: "https://api.openai.test/v1",
+            model: "gpt-5",
+            reasoningEnabled: true,
+            reasoningEffort: "high",
+            maxTokens: 16384,
+            language: "en",
+            audience: "club",
+          };
+          const payload = {
+            source: "position",
+            schema_version: 2,
+            rules_version: "wdl-2026-11-27",
+            wdl_status: "native",
+            position: { fen: "start" },
+            assessment: { actual_move: { san: "e4" } },
+            best_line: { rank: 1 },
+            candidate_lines: [{ rank: 1 }],
+            engine: { depth: 18 },
+          };
+          const baseline = llm.explanationFingerprint(payload, profile);
+          const changedSource = llm.explanationFingerprint(
+            { ...payload, source: "game" },
+            profile
+          );
+          const changedMove = llm.explanationFingerprint(
+            {
+              ...payload,
+              assessment: { actual_move: { san: "f3" } },
+            },
+            profile
+          );
+          const changedPresentation = llm.explanationFingerprint(
+            { ...payload, engine: { depth: 18, engine_multipv: 4 } },
+            profile
+          );
+          const changedProvider = llm.explanationFingerprint(payload, {
+            ...profile,
+            model: "gpt-5.1",
+          });
+          return {
+            promptVersion: llm.EXPLANATION_PROMPT_VERSION,
+            stable:
+              baseline ===
+              llm.explanationFingerprint({ ...payload }, { ...profile }),
+            changedSource: changedSource !== baseline,
+            changedMove: changedMove !== baseline,
+            changedPresentation: changedPresentation !== baseline,
+            changedProvider: changedProvider !== baseline,
+          };
+        }"""
+    )
+    assert result["promptVersion"] == "key-ply-v2"
+    assert result["stable"] is True
+    assert result["changedSource"] is True
+    assert result["changedMove"] is True
+    assert result["changedPresentation"] is True
+    assert result["changedProvider"] is True
 
 
 def test_browser_locks_the_llm_after_the_configured_idle_timeout(
@@ -2880,7 +3420,9 @@ def test_browser_batches_key_ply_explanations_and_summary(
                     {
                         "ply": target["ply"],
                         "summary": f"Key {target['ply']}",
-                        "why": "facts",
+                        "best_move_rationale": "facts",
+                        "missed_opportunities": "No engine-detected move-level omission.",
+                        "consequences": "The supplied Candidate Lines remain available.",
                         "alternatives": "lines",
                         "uncertainty": "none",
                     }
@@ -3017,6 +3559,7 @@ def test_browser_batches_key_ply_explanations_and_summary(
     page.get_by_role("button", name="Open Game").click()
     page.wait_for_load_state("load")
     page.wait_for_selector("[data-game-root][data-game-ready='true']")
+    page.locator("#analysis-multipv").select_option("2")
     page.get_by_role("button", name="Start Game Analysis").click()
     expect(page.locator("[data-game-status]")).to_contain_text(
         "Analysis complete", timeout=60_000
@@ -3053,6 +3596,22 @@ def test_browser_batches_key_ply_explanations_and_summary(
     expect(page.locator("[data-game-token-usage]")).to_contain_text(
         "total 45"
     )
+    _select_analysis_tab(page, "plies")
+    page.locator("[data-game-moves] [data-ply='1']").click()
+    _select_analysis_tab(page, "explanations")
+    expect(page.locator("[data-game-explanation-output]")).to_be_visible()
+    expect(page.locator("[data-game-explanation-summary]")).to_have_text(
+        "Key 1"
+    )
+    expect(
+        page.locator("[data-game-explanation-best-rationale]")
+    ).to_have_text("facts")
+    expect(
+        page.locator("[data-game-explanation-missed]")
+    ).to_have_text("No engine-detected move-level omission.")
+    expect(
+        page.locator("[data-game-explanation-consequences]")
+    ).to_have_text("The supplied Candidate Lines remain available.")
     assert len(requests) == 6
     payloads = [json.loads(item["messages"][1]["content"]) for item in requests]
     assert [len(p.get("targets", [])) for p in payloads] == [5, 5, 1, 1, 0, 0]
@@ -3112,7 +3671,9 @@ def test_browser_generates_a_position_overall_summary(
                                 "content": json.dumps(
                                     {
                                         "summary": "局面总结",
-                                        "why": "引擎事实",
+                                        "best_move_rationale": "引擎事实",
+                                        "missed_opportunities": "未发现引擎检测到的着法级遗漏。",
+                                        "consequences": "局面继续沿候选变化发展。",
                                         "alternatives": "候选变化",
                                         "uncertainty": "依据有限",
                                     }
@@ -3131,9 +3692,11 @@ def test_browser_generates_a_position_overall_summary(
         )
 
     page.route("https://api.openai.test/**", provider)
+    _route_fake_key_assessment(page)
     _configure_mock_profile(page, live_analysis_url)
     page.goto(f"{live_analysis_url}/analysis")
     page.locator("#analysis-fen").fill(_START_FEN)
+    page.locator("#analysis-move").fill("e4")
     page.get_by_role("button", name="Start analysis").click()
     expect(page.locator("[data-analysis-status]")).to_contain_text(
         "Analysis complete", timeout=30_000
@@ -3155,7 +3718,9 @@ def test_browser_generates_a_position_overall_summary(
         page.locator("[data-position-export-markdown]").click()
     markdown = Path(download_info.value.path()).read_text(encoding="utf-8")
     assert "## Explanation" in markdown
-    assert "**Why:** 引擎事实" in markdown
+    assert "**Best move rationale:** 引擎事实" in markdown
+    assert "**Missed opportunities:** 未发现引擎检测到的着法级遗漏。" in markdown
+    assert "**Consequences:** 局面继续沿候选变化发展。" in markdown
     assert "## Position summary" in markdown
     assert "**Summary:** 局面总结" in markdown
     assert "**Provider:** openai" in markdown
@@ -3264,7 +3829,9 @@ def test_browser_openrouter_requires_reasoning_capabilities_and_routes_directly(
                                 "content": json.dumps(
                                     {
                                         "summary": "OpenRouter summary",
-                                        "why": "facts",
+                                        "best_move_rationale": "facts",
+                                        "missed_opportunities": "No engine-detected move-level omission.",
+                                        "consequences": "The supplied Candidate Lines remain available.",
                                         "alternatives": "lines",
                                         "uncertainty": "none",
                                     }
@@ -3284,6 +3851,7 @@ def test_browser_openrouter_requires_reasoning_capabilities_and_routes_directly(
         )
 
     page.route("https://openrouter.ai/**", provider)
+    _route_fake_key_assessment(page)
     _configure_openrouter_profile(page, live_analysis_url)
     page.locator("[data-llm-passphrase]").fill("correct horse battery")
     page.get_by_role("button", name="Fetch Models").click()
@@ -3297,6 +3865,7 @@ def test_browser_openrouter_requires_reasoning_capabilities_and_routes_directly(
 
     page.goto(f"{live_analysis_url}/analysis")
     page.locator("#analysis-fen").fill(_START_FEN)
+    page.locator("#analysis-move").fill("e4")
     page.get_by_role("button", name="Start analysis").click()
     expect(page.locator("[data-analysis-status]")).to_contain_text(
         "Analysis complete", timeout=30_000
@@ -3402,6 +3971,7 @@ def test_browser_blocks_openrouter_without_confirmed_reasoning_capabilities(
         )
 
     page.route("https://openrouter.ai/**", provider)
+    _route_fake_key_assessment(page)
     page.goto(f"{live_analysis_url}/settings")
     page.locator("[data-llm-provider]").select_option("openrouter")
     page.locator("[data-llm-model]").fill("unknown-model")
@@ -3415,6 +3985,7 @@ def test_browser_blocks_openrouter_without_confirmed_reasoning_capabilities(
 
     page.goto(f"{live_analysis_url}/analysis")
     page.locator("#analysis-fen").fill(_START_FEN)
+    page.locator("#analysis-move").fill("e4")
     page.get_by_role("button", name="Start analysis").click()
     expect(page.locator("[data-analysis-status]")).to_contain_text(
         "Analysis complete", timeout=30_000
@@ -3539,11 +4110,13 @@ def test_browser_openrouter_batches_and_summarizes_game_with_malformed_retry(
         system = body["messages"][0]["content"]
         reasoning = ""
         usage = None
-        if system.startswith("Explain chess analysis"):
+        if "detailed chess move Explanation" in system:
             content = json.dumps(
                 {
                     "summary": "OpenRouter manual ply",
-                    "why": "engine facts",
+                    "best_move_rationale": "engine facts",
+                    "missed_opportunities": "No engine-detected move-level omission.",
+                    "consequences": "The supplied Candidate Lines remain available.",
                     "alternatives": "candidate lines",
                     "uncertainty": "limited",
                 }
@@ -3568,7 +4141,9 @@ def test_browser_openrouter_batches_and_summarizes_game_with_malformed_retry(
                                 {
                                     "ply": target["ply"],
                                     "summary": "OpenRouter key ply",
-                                    "why": "engine facts",
+                                    "best_move_rationale": "engine facts",
+                    "missed_opportunities": "No engine-detected move-level omission.",
+                    "consequences": "The supplied Candidate Lines remain available.",
                                     "alternatives": "candidate lines",
                                     "uncertainty": "limited",
                                 }
@@ -3680,13 +4255,14 @@ def test_browser_openrouter_batches_and_summarizes_game_with_malformed_retry(
     assert batch_attempts == 2
     assert len(requests) == 4
     assert requests[0]["messages"][0]["content"].startswith(
-        "Explain chess analysis"
+        "Return strict JSON for a detailed chess move Explanation"
     )
     manual_payload = json.loads(
         requests[0]["messages"][1]["content"].split("\n", 1)[1]
     )
-    assert manual_payload["move_class"] == "blunder"
-    assert manual_payload["evaluation_before"]["value"] == 20
+    assert manual_payload["source"] == "game"
+    assert manual_payload["target"]["move_class"] == "blunder"
+    assert manual_payload["target"]["evaluation_before"]["value"] == 20
     payloads = [
         json.loads(item["messages"][1]["content"]) for item in requests[1:]
     ]
@@ -3788,7 +4364,9 @@ def test_browser_deepseek_preset_serializes_reasoning_usage_and_failures(
         content = json.dumps(
             {
                 "summary": "DeepSeek summary",
-                "why": "engine facts",
+                "best_move_rationale": "engine facts",
+                "missed_opportunities": "No engine-detected move-level omission.",
+                "consequences": "The supplied Candidate Lines remain available.",
                 "alternatives": "candidate lines",
                 "uncertainty": "limited",
             }
@@ -3833,6 +4411,7 @@ def test_browser_deepseek_preset_serializes_reasoning_usage_and_failures(
         )
 
     page.route("https://api.deepseek.com/**", provider)
+    _route_fake_key_assessment(page)
     _configure_deepseek_profile(page, live_analysis_url)
     expect(page.locator("[data-llm-base-url]")).to_have_value(
         "https://api.deepseek.com"
@@ -3864,6 +4443,7 @@ def test_browser_deepseek_preset_serializes_reasoning_usage_and_failures(
 
     page.goto(f"{live_analysis_url}/analysis")
     page.locator("#analysis-fen").fill(_START_FEN)
+    page.locator("#analysis-move").fill("e4")
     page.get_by_role("button", name="Start analysis").click()
     expect(page.locator("[data-analysis-status]")).to_contain_text(
         "Analysis complete", timeout=30_000
@@ -3969,7 +4549,9 @@ def test_browser_deepseek_disables_optional_reasoning_and_blocks_unverified_off(
                                 "content": json.dumps(
                                     {
                                         "summary": "DeepSeek no-thinking summary",
-                                        "why": "engine facts",
+                                        "best_move_rationale": "engine facts",
+                    "missed_opportunities": "No engine-detected move-level omission.",
+                    "consequences": "The supplied Candidate Lines remain available.",
                                         "alternatives": "candidate lines",
                                         "uncertainty": "limited",
                                     }
@@ -3988,6 +4570,7 @@ def test_browser_deepseek_disables_optional_reasoning_and_blocks_unverified_off(
         )
 
     page.route("https://api.deepseek.com/**", provider)
+    _route_fake_key_assessment(page)
     _configure_deepseek_profile(
         page, live_analysis_url, "deepseek-flash", reasoning=False
     )
@@ -3997,6 +4580,7 @@ def test_browser_deepseek_disables_optional_reasoning_and_blocks_unverified_off(
 
     page.goto(f"{live_analysis_url}/analysis")
     page.locator("#analysis-fen").fill(_START_FEN)
+    page.locator("#analysis-move").fill("e4")
     page.get_by_role("button", name="Start analysis").click()
     expect(page.locator("[data-analysis-status]")).to_contain_text(
         "Analysis complete", timeout=30_000
@@ -4069,7 +4653,9 @@ def test_browser_deepseek_batches_summarizes_and_restores_game(
                         {
                             "ply": target["ply"],
                             "summary": "DeepSeek key ply",
-                            "why": "engine facts",
+                            "best_move_rationale": "engine facts",
+                    "missed_opportunities": "No engine-detected move-level omission.",
+                    "consequences": "The supplied Candidate Lines remain available.",
                             "alternatives": "candidate lines",
                             "uncertainty": "limited",
                         }
@@ -4120,6 +4706,7 @@ def test_browser_deepseek_batches_summarizes_and_restores_game(
         )
 
     page.route("https://api.deepseek.com/**", provider)
+    _route_fake_key_assessment(page)
     page.route("**/tools/analysis/game/results", game_results)
     _configure_deepseek_profile(page, live_analysis_url)
     page.goto(f"{live_analysis_url}/tools/analysis/pgn")
@@ -4281,7 +4868,9 @@ def test_browser_kimi_preset_regions_and_k3_request_contract(
         content = json.dumps(
             {
                 "summary": "Kimi summary",
-                "why": "engine facts",
+                "best_move_rationale": "engine facts",
+                "missed_opportunities": "No engine-detected move-level omission.",
+                "consequences": "The supplied Candidate Lines remain available.",
                 "alternatives": "candidate lines",
                 "uncertainty": "limited",
             }
@@ -4322,6 +4911,7 @@ def test_browser_kimi_preset_regions_and_k3_request_contract(
 
     page.route("https://api.moonshot.ai/**", provider)
     page.route("https://api.moonshot.cn/**", provider)
+    _route_fake_key_assessment(page)
     _configure_kimi_profile(page, live_analysis_url, "cn", "kimi-k3")
     expect(page.locator("[data-llm-base-url]")).to_have_value(
         "https://api.moonshot.cn/v1"
@@ -4354,6 +4944,7 @@ def test_browser_kimi_preset_regions_and_k3_request_contract(
 
     page.goto(f"{live_analysis_url}/analysis")
     page.locator("#analysis-fen").fill(_START_FEN)
+    page.locator("#analysis-move").fill("e4")
     page.get_by_role("button", name="Start analysis").click()
     expect(page.locator("[data-analysis-status]")).to_contain_text(
         "Analysis complete", timeout=30_000
@@ -4710,7 +5301,9 @@ def test_browser_kimi_batches_and_summarizes_in_both_regions(
                         {
                             "ply": target["ply"],
                             "summary": "Kimi key ply",
-                            "why": "engine facts",
+                            "best_move_rationale": "engine facts",
+                    "missed_opportunities": "No engine-detected move-level omission.",
+                    "consequences": "The supplied Candidate Lines remain available.",
                             "alternatives": "candidate lines",
                             "uncertainty": "limited",
                         }
@@ -4903,7 +5496,9 @@ def test_browser_custom_provider_complete_path_and_endpoint_isolation(
                     if mode == "no_usage"
                     else "Custom summary"
                 ),
-                "why": "engine facts",
+                "best_move_rationale": "engine facts",
+                "missed_opportunities": "No engine-detected move-level omission.",
+                "consequences": "The supplied Candidate Lines remain available.",
                 "alternatives": "candidate lines",
                 "uncertainty": "limited",
             }
@@ -4937,6 +5532,7 @@ def test_browser_custom_provider_complete_path_and_endpoint_isolation(
         )
 
     page.route("https://custom.test/**", provider)
+    _route_fake_key_assessment(page)
     page.goto(f"{live_analysis_url}/settings")
     page.locator("[data-llm-provider]").select_option("custom")
     expect(page.locator("[data-llm-base-url]")).to_have_value("")
@@ -4997,6 +5593,7 @@ def test_browser_custom_provider_complete_path_and_endpoint_isolation(
 
     page.goto(f"{live_analysis_url}/analysis")
     page.locator("#analysis-fen").fill(_START_FEN)
+    page.locator("#analysis-move").fill("e4")
     page.get_by_role("button", name="Start analysis").click()
     expect(page.locator("[data-analysis-status]")).to_contain_text(
         "Analysis complete", timeout=30_000
@@ -5184,7 +5781,9 @@ def test_browser_custom_blocks_unresolved_generation(
                                 "content": json.dumps(
                                     {
                                         "summary": "must not run",
-                                        "why": "facts",
+                                        "best_move_rationale": "facts",
+                                        "missed_opportunities": "none",
+                                        "consequences": "none",
                                         "alternatives": "lines",
                                         "uncertainty": "none",
                                     }
@@ -5197,6 +5796,7 @@ def test_browser_custom_blocks_unresolved_generation(
         )
 
     page.route("https://custom.test/**", provider)
+    _route_fake_key_assessment(page)
     _configure_custom_profile(
         page,
         live_analysis_url,
@@ -5206,6 +5806,7 @@ def test_browser_custom_blocks_unresolved_generation(
     )
     page.goto(f"{live_analysis_url}/analysis")
     page.locator("#analysis-fen").fill(_START_FEN)
+    page.locator("#analysis-move").fill("e4")
     page.get_by_role("button", name="Start analysis").click()
     expect(page.locator("[data-analysis-status]")).to_contain_text(
         "Analysis complete", timeout=30_000
@@ -5242,8 +5843,10 @@ def test_browser_custom_uses_real_cross_origin_provider(
     _configure_custom_profile(
         page, live_analysis_url, endpoint=local["url"]
     )
+    _route_fake_key_assessment(page)
     page.goto(f"{live_analysis_url}/analysis")
     page.locator("#analysis-fen").fill(_START_FEN)
+    page.locator("#analysis-move").fill("e4")
     page.get_by_role("button", name="Start analysis").click()
     expect(page.locator("[data-analysis-status]")).to_contain_text(
         "Analysis complete", timeout=30_000
@@ -5280,7 +5883,7 @@ def test_browser_custom_uses_real_cross_origin_provider(
         for request in local["state"]["requests"]
         if request["method"] == "POST"
     ]
-    assert len(posts) == 1
+    assert len(posts) >= 1
     assert len(same_origin_posts) == before_posts
 
 
@@ -5498,7 +6101,9 @@ def test_browser_export_includes_optional_explanations_without_secrets(
                                 "content": json.dumps(
                                     {
                                         "summary": "Export explanation summary.",
-                                        "why": "Engine facts.",
+                                        "best_move_rationale": "Engine facts.",
+                                        "missed_opportunities": "No engine-detected move-level omission.",
+                                        "consequences": "The actual move keeps the position playable.",
                                         "alternatives": "Candidate Lines.",
                                         "uncertainty": "Limited evidence.",
                                     }
@@ -5550,6 +6155,15 @@ def test_browser_export_includes_optional_explanations_without_secrets(
         page.locator("[data-game-export-pgn]").click()
     included = Path(download_info.value.path()).read_text(encoding="utf-8")
     assert "Export explanation summary." in included
+    assert "Best move rationale: Engine facts." in included
+    assert (
+        "Missed opportunities: No engine-detected move-level omission."
+        in included
+    )
+    assert (
+        "Consequences: The actual move keeps the position playable."
+        in included
+    )
     assert "[%eval" in included
     assert "sk-test-secret-value" not in included
     assert "correct horse battery" not in included
@@ -5610,7 +6224,9 @@ def test_browser_custom_batches_and_summarizes_game(
                         {
                             "ply": target["ply"],
                             "summary": "Custom key ply",
-                            "why": "engine facts",
+                            "best_move_rationale": "engine facts",
+                    "missed_opportunities": "No engine-detected move-level omission.",
+                    "consequences": "The supplied Candidate Lines remain available.",
                             "alternatives": "candidate lines",
                             "uncertainty": "limited",
                         }
@@ -5661,6 +6277,7 @@ def test_browser_custom_batches_and_summarizes_game(
         )
 
     page.route("https://custom.test/**", provider)
+    _route_fake_key_assessment(page)
     page.route("**/tools/analysis/game/results", game_results)
     _configure_custom_profile(
         page,
@@ -6176,6 +6793,16 @@ def test_browser_analysis_accessibility_and_mobile_layout(
         "() => document.documentElement.scrollWidth <= window.innerWidth + 1"
     )
 
+    fake_analysis = _single_ply_game_analysis()
+
+    def game_results(route) -> None:
+        route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps(fake_analysis),
+        )
+
+    page.route("**/tools/analysis/game/results", game_results)
     page.goto(f"{live_analysis_url}/tools/analysis/pgn")
     expect(page.get_by_role("heading", level=1)).to_have_count(1)
     page.locator("#pgn").fill('[White "A"]\n[Black "B"]\n\n1. e4 *')

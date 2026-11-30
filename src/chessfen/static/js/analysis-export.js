@@ -46,16 +46,24 @@ function tableCell(value) {
 
 function explanationBlock(explanation, text) {
   if (!explanation) return [];
-  return [
+  const output = [
     `**${text.summary}:** ${explanation.summary}`,
     "",
-    `**${text.why}:** ${explanation.why}`,
+    `**${text.best_move_rationale}:** ${explanation.best_move_rationale}`,
     "",
-    `**${text.alternatives}:** ${explanation.alternatives}`,
+    `**${text.missed_opportunities}:** ${explanation.missed_opportunities}`,
     "",
-    `**${text.uncertainty}:** ${explanation.uncertainty}`,
+    `**${text.consequences}:** ${explanation.consequences}`,
     "",
   ];
+  if (explanation.alternatives) {
+    output.push(
+      `**${text.alternatives}:** ${explanation.alternatives}`,
+      ""
+    );
+  }
+  output.push(`**${text.uncertainty}:** ${explanation.uncertainty}`, "");
+  return output;
 }
 
 function candidateBlock(lines) {

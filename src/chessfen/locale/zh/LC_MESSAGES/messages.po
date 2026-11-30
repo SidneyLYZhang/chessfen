@@ -1231,6 +1231,9 @@ msgstr "确认并生成"
 msgid "Explanation language or audience changed; regenerate to refresh it."
 msgstr "讲解语言或受众已改变；重新生成可刷新内容。"
 
+msgid "Explanation inputs changed; regenerate to refresh it."
+msgstr "讲解输入已改变；重新生成可刷新内容。"
+
 msgid "Key Ply batch explanations"
 msgstr "关键半步批量讲解"
 
@@ -1407,6 +1410,18 @@ msgstr "局面总结"
 
 msgid "Summary"
 msgstr "摘要"
+
+msgid "Best move rationale"
+msgstr "最佳着法理由"
+
+msgid "Missed opportunities"
+msgstr "错失的机会"
+
+msgid "Consequences"
+msgstr "实际后果"
+
+msgid "Explain this Key Ply"
+msgstr "解释此关键半步"
 
 msgid "Why"
 msgstr "原因"
@@ -1798,6 +1813,9 @@ msgstr "Stockfish 返回了混合的 WDL 证据。请在估算模式下重新分
 
 msgid "Native WDL was unavailable. Estimated WDL evidence is shown; use Restart to retry native WDL."
 msgstr "原生 WDL 不可用，当前显示估算 WDL 证据；可使用“重新开始”重试原生 WDL。"
+
+msgid "Detailed Explanations are available only for Key Plies."
+msgstr "详细解释仅适用于关键半步。"
 
 msgid "Before FEN"
 msgstr "走前 FEN"

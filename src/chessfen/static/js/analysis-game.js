@@ -6,6 +6,8 @@ import {
   lockLlm,
   profileRequestReady,
   llmFailureMessage,
+  explanationFingerprint,
+  explanationCacheState,
   requestExplanation,
   requestKeyPlyBatch,
   requestOverallSummary,
@@ -94,6 +96,9 @@ function initializeGameAnalysis() {
   );
   const detailTerminal = document.querySelector(
     "[data-game-detail-terminal]"
+  );
+  const detailExplain = document.querySelector(
+    "[data-game-detail-explain]"
   );
   const keyFilter = document.querySelector("[data-game-key-filter]");
   const graph = document.querySelector("[data-game-graph]");
@@ -298,9 +303,20 @@ function initializeGameAnalysis() {
   })();
   const workspaceStatus = document.querySelector("[data-workspace-status]");
   const explanationSection = document.querySelector("[data-game-explanation-section]");
+  const explanationKeyHint = document.querySelector(
+    "[data-game-explanation-key-hint]"
+  );
   const explanationOutput = document.querySelector("[data-game-explanation-output]");
   const explanationSummary = document.querySelector("[data-game-explanation-summary]");
-  const explanationWhy = document.querySelector("[data-game-explanation-why]");
+  const explanationBestRationale = document.querySelector(
+    "[data-game-explanation-best-rationale]"
+  );
+  const explanationMissed = document.querySelector(
+    "[data-game-explanation-missed]"
+  );
+  const explanationConsequences = document.querySelector(
+    "[data-game-explanation-consequences]"
+  );
   const explanationAlternatives = document.querySelector("[data-game-explanation-alternatives]");
   const explanationUncertainty = document.querySelector("[data-game-explanation-uncertainty]");
   const explanationStale = document.querySelector("[data-game-explanation-stale]");
@@ -430,11 +446,11 @@ function initializeGameAnalysis() {
     if (staleElement) {
       staleElement.hidden = !stale;
     }
-    for (const control of [
-      explanationGenerate,
-      batchPreview,
-      summaryRetry,
-    ]) {
+    if (explanationGenerate) {
+      explanationGenerate.disabled =
+        stale || !analysis?.plies[activePly - 1]?.is_key;
+    }
+    for (const control of [batchPreview, summaryRetry]) {
       if (control) {
         control.disabled = stale;
       }
@@ -559,14 +575,26 @@ function initializeGameAnalysis() {
       explanationUsage.textContent = "";
       return;
     }
-    if (ply <= 0) {
-      explanationSection.hidden = !analysis;
+    if (!analysis) {
+      explanationSection.hidden = true;
       explanationOutput.hidden = true;
       explanationStale.hidden = true;
       explanationUsage.textContent = "";
       return;
     }
     explanationSection.hidden = false;
+    const data = ply > 0 ? analysis.plies[ply - 1] : null;
+    const keyAllowed = Boolean(data?.is_key);
+    explanationGenerate.disabled = stale || !keyAllowed;
+    if (explanationKeyHint) {
+      explanationKeyHint.hidden = !data || keyAllowed;
+    }
+    if (!keyAllowed) {
+      explanationOutput.hidden = true;
+      explanationStale.hidden = true;
+      explanationUsage.textContent = "";
+      return;
+    }
     const stored = explanations[ply];
     if (!stored) {
       explanationOutput.hidden = true;
@@ -574,17 +602,30 @@ function initializeGameAnalysis() {
       explanationUsage.textContent = "";
       return;
     }
-    explanationOutput.hidden = false;
-    explanationSummary.textContent = stored.explanation.summary;
-    explanationWhy.textContent = stored.explanation.why;
-    explanationAlternatives.textContent = stored.explanation.alternatives;
-    explanationUncertainty.textContent = stored.explanation.uncertainty;
-    explanationUsage.textContent = usageText(stored.usage);
     const profile = loadLlmProfile();
-    explanationStale.hidden =
-      !profile ||
-      (profile.language === stored.meta.language &&
-        profile.audience === stored.meta.audience);
+    const target = currentGameTarget(ply);
+    const cache = explanationCacheState(
+      target ? singleGameExplanationPayload(target) : null,
+      profile,
+      stored.meta
+    );
+    explanationStale.hidden = cache.valid;
+    explanationOutput.hidden = !cache.valid;
+    explanationUsage.textContent = usageText(stored.usage);
+    if (!cache.valid) {
+      return;
+    }
+    explanationSummary.textContent = stored.explanation.summary;
+    explanationBestRationale.textContent =
+      stored.explanation.best_move_rationale;
+    explanationMissed.textContent =
+      stored.explanation.missed_opportunities;
+    explanationConsequences.textContent =
+      stored.explanation.consequences;
+    explanationAlternatives.textContent =
+      stored.explanation.alternatives || "—";
+    explanationUncertainty.textContent =
+      stored.explanation.uncertainty;
   }
 
   function evaluationLabel(evaluation) {
@@ -683,6 +724,10 @@ function initializeGameAnalysis() {
       evidenceLabels[assessment.metadata?.wdl_status] ||
       labels.notAvailable;
     detailTerminal.textContent = terminalText(assessment.terminal);
+    detailExplain.hidden =
+      !assessment.is_key || !credentialFeaturesAvailable;
+    detailExplain.disabled =
+      !assessment.is_key || stale;
     renderFactGroups(
       exactElement,
       indicatorsElement,
@@ -908,10 +953,52 @@ function initializeGameAnalysis() {
     };
   }
 
-  function exportAnnotations(includeExplanations) {
+  async function validGameExplanations() {
+    const profile = loadLlmProfile();
+    const valid = {};
+    if (!profile || !analysis) {
+      return valid;
+    }
+    let targets;
+    try {
+      targets = await gameTargets();
+    } catch (error) {
+      return valid;
+    }
+    for (const target of targets) {
+      const stored = explanations[target.ply];
+      if (!stored) {
+        continue;
+      }
+      const cache = explanationCacheState(
+        singleGameExplanationPayload(target),
+        profile,
+        stored.meta
+      );
+      if (cache.valid) {
+        valid[target.ply] = stored;
+      }
+    }
+    return valid;
+  }
+
+  function validGameSummary() {
+    const profile = loadLlmProfile();
+    if (!summaryExplanation || !profile || !summaryMeta) {
+      return null;
+    }
+    return profile.language === summaryMeta.language &&
+      profile.audience === summaryMeta.audience
+      ? summaryExplanation
+      : null;
+  }
+
+  function exportAnnotations(includeExplanations, validExplanations = {}) {
     return (analysis?.plies || []).map((ply) => {
       const explanation =
-        includeExplanations ? explanations[ply.ply]?.explanation || null : null;
+        includeExplanations
+          ? validExplanations[ply.ply]?.explanation || null
+          : null;
       return {
         ply: ply.ply,
         move_class: ply.assessment.move_class,
@@ -937,11 +1024,18 @@ function initializeGameAnalysis() {
       10
     );
     try {
+      const includeExplanations = exportExplanations.checked;
+      const validExplanations = includeExplanations
+        ? await validGameExplanations()
+        : {};
       await exportPgn(root.dataset.exportPgnEndpoint, {
         pgn: selectedPgn || fallbackPgn,
         game_index: selectedPgn ? 0 : fallbackIndex,
-        include_explanations: exportExplanations.checked,
-        annotations: exportAnnotations(exportExplanations.checked),
+        include_explanations: includeExplanations,
+        annotations: exportAnnotations(
+          includeExplanations,
+          validExplanations
+        ),
       });
       exportStatus.textContent = exportText.export_ready;
     } catch (error) {
@@ -958,6 +1052,9 @@ function initializeGameAnalysis() {
       return;
     }
     const includeExplanations = exportExplanations.checked;
+    const validExplanations = includeExplanations
+      ? await validGameExplanations()
+      : {};
     const form = document.querySelector(".pgn-form");
     const inputPgn =
       game.pgn || form?.querySelector("#pgn")?.value || "";
@@ -976,8 +1073,10 @@ function initializeGameAnalysis() {
       inputPgn,
       analysis,
       completed: exportLines,
-      explanations,
-      summaryExplanation,
+      explanations: validExplanations,
+      summaryExplanation: includeExplanations
+        ? validGameSummary()
+        : null,
       includeExplanations,
       provenance: exportProvenance(),
     });
@@ -1025,6 +1124,93 @@ function initializeGameAnalysis() {
     }
   }
 
+  function buildGameTarget(ply, candidateLines) {
+    return {
+      ply: ply.ply,
+      move: `${ply.number}${ply.side === "white" ? "." : "..."} ${ply.san}`,
+      move_class: ply.assessment.move_class,
+      tags: ply.assessment.tags,
+      loss_pct: ply.assessment.loss_pct,
+      win_before_S: ply.assessment.win_before_S,
+      win_after_S: ply.assessment.win_after_S,
+      wdl_before_S: ply.assessment.wdl_before_S,
+      wdl_after_S: ply.assessment.wdl_after_S,
+      cpl: ply.assessment.cpl,
+      mate_loss: ply.assessment.mate_loss,
+      mate_before_S: ply.assessment.mate_before_S,
+      mate_after_S: ply.assessment.mate_after_S,
+      turning_level: ply.assessment.turning_level,
+      turning_score: ply.assessment.turning_score,
+      possible_decisive_turn:
+        ply.assessment.possible_decisive_turn,
+      key_reasons: ply.key_reasons,
+      actual_move: ply.assessment.actual_move,
+      best_move: ply.assessment.best_move,
+      terminal: ply.assessment.terminal,
+      exact_facts: ply.exact_facts,
+      indicators: ply.indicators,
+      evaluation_before: ply.evaluation_before,
+      evaluation_after: ply.evaluation_after,
+      candidate_lines: (candidateLines || []).slice(
+        0,
+        analysisSettings.multipv
+      ),
+      neighbors: analysis.plies
+        .filter((item) => Math.abs(item.ply - ply.ply) === 1)
+        .map((item) => ({
+          ply: item.ply,
+          san: item.san,
+          move_class: item.assessment.move_class,
+        })),
+    };
+  }
+
+  function gameProvenance() {
+    return {
+      schema_version: analysis.schema_version,
+      rules_version: analysis.rules_version,
+      wdl_status: analysis.wdl_status,
+      engine: {
+        name: "Stockfish",
+        version: root.dataset.engineVersion || "Stockfish 19",
+        resource: analysisSettings.resource,
+        runtime: engineRuntime,
+        depth: analysis.depth,
+        engine_multipv: analysis.engine_multipv,
+        display_multipv: analysisSettings.multipv,
+      },
+    };
+  }
+
+  function gameGrounding() {
+    return {
+      white: game.white,
+      black: game.black,
+      result: game.result,
+      mainline: compactGame(),
+    };
+  }
+
+  function singleGameExplanationPayload(target) {
+    return {
+      source: "game",
+      provenance: gameProvenance(),
+      game: gameGrounding(),
+      target,
+    };
+  }
+
+  function currentGameTarget(ply) {
+    if (!analysis || ply <= 0) {
+      return null;
+    }
+    const data = analysis.plies[ply - 1];
+    const candidateLines = (
+      normalizedLines.get(ply) || activeCandidateLines || []
+    ).slice(0, analysisSettings.multipv);
+    return buildGameTarget(data, candidateLines);
+  }
+
   async function gameTargets() {
     const current = analysis;
     const targets = [];
@@ -1042,31 +1228,7 @@ function initializeGameAnalysis() {
         candidateLines = normalized.lines;
         normalizedLines.set(ply.ply, candidateLines);
       }
-      targets.push({
-        ply: ply.ply,
-        move: `${ply.number}${ply.side === "white" ? "." : "..."} ${ply.san}`,
-        move_class: ply.assessment.move_class,
-        tags: ply.assessment.tags,
-        loss_pct: ply.assessment.loss_pct,
-        cpl: ply.assessment.cpl,
-        mate_loss: ply.assessment.mate_loss,
-        turning_level: ply.assessment.turning_level,
-        possible_decisive_turn:
-          ply.assessment.possible_decisive_turn,
-        key_reasons: ply.key_reasons,
-        exact_facts: ply.exact_facts,
-        indicators: ply.indicators,
-        evaluation_before: ply.evaluation_before,
-        evaluation_after: ply.evaluation_after,
-        candidate_lines: candidateLines || [],
-        neighbors: current.plies
-          .filter((item) => Math.abs(item.ply - ply.ply) === 1)
-          .map((item) => ({
-            ply: item.ply,
-            san: item.san,
-            move_class: item.assessment.move_class,
-          })),
-      });
+      targets.push(buildGameTarget(ply, candidateLines));
     }
     return targets;
   }
@@ -1168,7 +1330,9 @@ function initializeGameAnalysis() {
         const result = await requestKeyPlyBatch(
           profile,
           {
-            game: { white: game.white, black: game.black, result: game.result, mainline: compactGame() },
+            source: "game",
+            provenance: gameProvenance(),
+            game: gameGrounding(),
             targets: batchBatches[index],
           },
           batchController.signal
@@ -1189,7 +1353,21 @@ function initializeGameAnalysis() {
           return;
         }
         for (const [ply, explanation] of Object.entries(result.explanations)) {
-          explanations[Number(ply)] = { explanation, meta };
+          const target = batchBatches[index].find(
+            (item) => item.ply === Number(ply)
+          );
+          explanations[Number(ply)] = {
+            explanation,
+            meta: {
+              ...meta,
+              fingerprint: target
+                ? explanationFingerprint(
+                    singleGameExplanationPayload(target),
+                    profile
+                  )
+                : null,
+            },
+          };
         }
         addUsage(result.usage);
         await persistGame(analysis ? "complete" : "incomplete", analysis);
@@ -1597,6 +1775,13 @@ function initializeGameAnalysis() {
         explanationStatus.textContent = staleElement?.textContent || "";
         return;
       }
+      const data = analysis.plies[activePly - 1];
+      if (!data?.is_key) {
+        explanationStatus.textContent = uiText.key_only_explanation;
+        return;
+      }
+      const target = currentGameTarget(activePly);
+      if (!target) return;
       explanationBusy = true;
       try {
         const profile = loadLlmProfile();
@@ -1619,21 +1804,8 @@ function initializeGameAnalysis() {
           }
         }
         explanationStatus.textContent = llmText.generating;
-        const data = analysis.plies[activePly - 1];
-        const result = await requestExplanation(profile, {
-          fen: game.positions[activePly - 1],
-          actual_move: game.moves[activePly - 1],
-          facts: data.exact_facts,
-          indicators: data.indicators,
-          evaluation_before: data.evaluation_before,
-          evaluation_after: data.evaluation_after,
-          move_class: data.assessment.move_class,
-          tags: data.assessment.tags,
-          loss_pct: data.assessment.loss_pct,
-          turning_level: data.assessment.turning_level,
-          cpl: data.assessment.cpl,
-          candidate_lines: activeCandidateLines,
-        });
+        const payload = singleGameExplanationPayload(target);
+        const result = await requestExplanation(profile, payload);
         if (!result.ok) {
           explanationStatus.textContent = failureMessage(
             result.code,
@@ -1648,6 +1820,7 @@ function initializeGameAnalysis() {
             audience: profile.audience,
             provider: profile.provider,
             model: profile.model,
+            fingerprint: explanationFingerprint(payload, profile),
           },
           usage: result.usage || null,
         };
@@ -1668,6 +1841,14 @@ function initializeGameAnalysis() {
       explanationStatus.textContent = llmText.locked;
     }
   );
+  detailExplain?.addEventListener("click", () => {
+    document
+      .querySelector(
+        '[data-analysis-tablist] [data-tab-name="explanations"]'
+      )
+      ?.click();
+    explanationGenerate?.focus();
+  });
 
   summaryRetry?.addEventListener("click", async () => {
     if (!lastSummaryProfile) return;

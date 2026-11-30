@@ -29,7 +29,9 @@ class ExportError(CodedError):
 @dataclass(frozen=True)
 class ExportExplanation:
     summary: str
-    why: str
+    best_move_rationale: str
+    missed_opportunities: str
+    consequences: str
     alternatives: str
     uncertainty: str
 
@@ -93,14 +95,16 @@ def _annotation_comment(
         parts.append("Mate lost.")
     explanation = annotation.explanation
     if include_explanations and explanation is not None:
-        parts.append(
-            _clamp_comment(
-                "Explanation: "
-                f"{explanation.summary} | Why: {explanation.why} | "
-                f"Alternatives: {explanation.alternatives} | "
-                f"Uncertainty: {explanation.uncertainty}"
-            )
+        details = (
+            f"Explanation: {explanation.summary} | "
+            f"Best move rationale: {explanation.best_move_rationale} | "
+            f"Missed opportunities: {explanation.missed_opportunities} | "
+            f"Consequences: {explanation.consequences}"
         )
+        if explanation.alternatives:
+            details += f" | Alternatives: {explanation.alternatives}"
+        details += f" | Uncertainty: {explanation.uncertainty}"
+        parts.append(_clamp_comment(details))
     return " ".join(parts)
 
 

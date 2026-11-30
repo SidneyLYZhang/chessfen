@@ -3,6 +3,7 @@
 import { unlockCredential } from "/static/js/analysis-credential.js";
 
 const PROFILE_KEY = "chessfen.analysis.llm.profile.v1";
+export const EXPLANATION_PROMPT_VERSION = "key-ply-v2";
 const configuredLockMs = Number(window.CHESSFEN_LLM_LOCK_MS);
 const LOCK_MS =
   Number.isFinite(configuredLockMs) && configuredLockMs > 0
@@ -60,6 +61,48 @@ export function profileRequestReady(profile) {
     profile.consentUrl === profile.baseUrl &&
     profile.confirmedFingerprint === requestFingerprint(profile)
   );
+}
+
+function stableValue(value) {
+  if (Array.isArray(value)) {
+    return value.map(stableValue);
+  }
+  if (value && typeof value === "object") {
+    const output = {};
+    for (const key of Object.keys(value).sort()) {
+      output[key] = stableValue(value[key]);
+    }
+    return output;
+  }
+  return value;
+}
+
+export function explanationFingerprint(payload, profile) {
+  return JSON.stringify(
+    stableValue({
+      promptVersion: EXPLANATION_PROMPT_VERSION,
+      provider: requestFingerprint(profile),
+      language: profile.language,
+      audience: profile.audience,
+      payload,
+    })
+  );
+}
+
+export function explanationCacheState(payload, profile, meta) {
+  if (!profile || !payload) {
+    return { fingerprint: null, valid: false };
+  }
+  const fingerprint = explanationFingerprint(payload, profile);
+  return {
+    fingerprint,
+    valid: Boolean(
+      meta &&
+        meta.fingerprint === fingerprint &&
+        profile.language === meta.language &&
+        profile.audience === meta.audience
+    ),
+  };
 }
 
 export function lockLlm() {
@@ -150,14 +193,18 @@ function explanationPrompt(payload, profile) {
     {
       role: "system",
       content:
-        "Explain chess analysis in strict JSON with keys summary, why, alternatives, uncertainty. " +
-        "Use only supplied engine facts and Candidate Lines; never invent numbers or override them. " +
+        "Return strict JSON for a detailed chess move Explanation with string keys " +
+        "summary (concise), best_move_rationale, missed_opportunities, consequences, uncertainty, and optional alternatives. " +
+        "Explain why the supplied best Candidate Line is strong and what the actual Ply lost or omitted. " +
+        "If the actual move equals Best, missed_opportunities must explicitly state that no engine-detected move-level omission was found. " +
+        "Use only supplied engine facts, WDL evidence, structured facts, and Candidate Lines; never invent numbers, moves, or tactical claims. " +
+        "Distinguish native from estimated WDL and state insufficient evidence in uncertainty. " +
         `Explanation language: ${profile.language}. Audience: ${profile.audience}.`,
     },
     {
       role: "user",
       content:
-        "Structured analysis follows. Explain this Position for a chess player.\n" +
+        "Grounded Key Ply analysis follows. Explain the comparison for a chess player.\n" +
         JSON.stringify(payload),
     },
   ];
@@ -670,12 +717,33 @@ async function chatJson(profile, messages, signal = null) {
 }
 
 function proseShape(parsed) {
-  const fields = ["summary", "why", "alternatives", "uncertainty"];
-  if (fields.some((field) => typeof parsed[field] !== "string")) return null;
+  const fields = [
+    "summary",
+    "best_move_rationale",
+    "missed_opportunities",
+    "consequences",
+    "uncertainty",
+  ];
+  if (
+    fields.some(
+      (field) =>
+        typeof parsed[field] !== "string" || !parsed[field].trim()
+    )
+  ) {
+    return null;
+  }
+  if (
+    parsed.alternatives !== undefined &&
+    typeof parsed.alternatives !== "string"
+  ) {
+    return null;
+  }
   return {
     summary: parsed.summary,
-    why: parsed.why,
-    alternatives: parsed.alternatives,
+    best_move_rationale: parsed.best_move_rationale,
+    missed_opportunities: parsed.missed_opportunities,
+    consequences: parsed.consequences,
+    alternatives: parsed.alternatives || "",
     uncertainty: parsed.uncertainty,
   };
 }
@@ -686,8 +754,12 @@ export async function requestKeyPlyBatch(profile, payload, signal = null) {
     {
       role: "system",
       content:
-        "Return strict JSON: {\"explanations\":[{\"ply\":number,\"summary\":string,\"why\":string,\"alternatives\":string,\"uncertainty\":string}]}. " +
-        "Explain only the supplied target Ply IDs, using only supplied facts and Candidate Lines. Never replace engine numbers. " +
+        "Return strict JSON: {\"explanations\":[{\"ply\":number,\"summary\":string," +
+        "\"best_move_rationale\":string,\"missed_opportunities\":string," +
+        "\"consequences\":string,\"uncertainty\":string,\"alternatives\":string?}]}. " +
+        "Keep each summary concise. " +
+        "Explain only the supplied target Ply IDs, using only supplied facts, WDL evidence, and Candidate Lines. Never replace engine numbers. " +
+        "For each target, compare the actual Ply with its best Candidate Line. If they are the same move, missed_opportunities must explicitly state that no engine-detected move-level omission was found. " +
         "State insufficient evidence in uncertainty. " +
         `Language: ${profile.language}. Audience: ${profile.audience}.`,
     },

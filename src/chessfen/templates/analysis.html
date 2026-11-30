@@ -218,6 +218,7 @@
           </dl>
           <p class="field-hint" data-assessment-turning-note hidden></p>
           <p class="field-hint" data-assessment-only-legal hidden>{% trans %}Only one legal move was available.{% endtrans %}</p>
+          <button class="secondary-button small-button" type="button" data-assessment-explain hidden>{% trans %}Explain this Key Ply{% endtrans %}</button>
           <p class="analysis-terminal" data-assessment-outcome hidden></p>
           <p class="field-label" hidden>{% trans %}After Position{% endtrans %}</p>
           <pre class="analysis-after-fen" data-assessment-after-fen hidden></pre>
@@ -244,13 +245,22 @@
         <section class="analysis-lines" data-explanation-section hidden aria-labelledby="explanation-title">
           <h3 id="explanation-title">{% trans %}Explanation{% endtrans %}</h3>
           <p class="field-hint"><a href="/settings">{% trans %}Configure LLM Profile{% endtrans %}</a></p>
+          <p class="field-hint" data-explanation-key-hint hidden>{% trans %}Detailed Explanations are available only for Key Plies.{% endtrans %}</p>
           <div data-explanation-output hidden>
+            <p class="field-label">{% trans %}Summary{% endtrans %}</p>
             <p data-explanation-summary></p>
-            <p data-explanation-why></p>
+            <p class="field-label">{% trans %}Best move rationale{% endtrans %}</p>
+            <p data-explanation-best-rationale></p>
+            <p class="field-label">{% trans %}Missed opportunities{% endtrans %}</p>
+            <p data-explanation-missed></p>
+            <p class="field-label">{% trans %}Consequences{% endtrans %}</p>
+            <p data-explanation-consequences></p>
+            <p class="field-label">{% trans %}Alternatives{% endtrans %}</p>
             <p data-explanation-alternatives></p>
+            <p class="field-label">{% trans %}Uncertainty{% endtrans %}</p>
             <p data-explanation-uncertainty></p>
           </div>
-          <p class="form-error" data-explanation-stale hidden>{% trans %}Explanation language or audience changed; regenerate to refresh it.{% endtrans %}</p>
+          <p class="form-error" data-explanation-stale hidden>{% trans %}Explanation inputs changed; regenerate to refresh it.{% endtrans %}</p>
           <div class="field">
             <label class="field-label" for="explanation-passphrase">{% trans %}Passphrase{% endtrans %}</label>
             <input class="text-input" id="explanation-passphrase" type="password" autocomplete="current-password" data-explanation-passphrase>

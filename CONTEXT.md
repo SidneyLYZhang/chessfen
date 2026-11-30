@@ -107,7 +107,7 @@ A Ply whose before-and-after WDL distribution and Evaluation change satisfy defi
 _Avoid_: unqualified "critical position", "mistake", using a Key Ply heuristic as the sole Turning Point rule
 
 **Explanation**:
-Optional LLM-generated natural-language interpretation grounded in Evaluations, WDL, Candidate Lines, and structured Position facts; it does not determine Move quality. A detailed Explanation must explain why the best candidate is strong and, when the actual Ply differs, what the actual Ply missed.
+Optional LLM-generated natural-language interpretation grounded in Evaluations, WDL, Candidate Lines, and structured Position facts; it does not determine Move quality. A detailed Explanation must explain why the best candidate is strong, what the actual Ply missed or omitted (or explicitly state that no engine-detected move-level omission was found when the actual Ply equals Best), the consequences of the actual Ply, and its uncertainty; optional alternatives must remain grounded in supplied candidates.
 _Avoid_: "analysis" when distinguishing generated prose from engine results, ungrounded tactical claims
 
 **LLM Profile**:

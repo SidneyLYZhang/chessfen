@@ -115,8 +115,10 @@ class ExportExplanationRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     summary: str = Field(max_length=4000)
-    why: str = Field(max_length=4000)
-    alternatives: str = Field(max_length=4000)
+    best_move_rationale: str = Field(max_length=4000)
+    missed_opportunities: str = Field(max_length=4000)
+    consequences: str = Field(max_length=4000)
+    alternatives: str = Field(default="", max_length=4000)
     uncertainty: str = Field(max_length=4000)
 
 
@@ -538,7 +540,9 @@ def analysis_export_game_pgn(
             explanation=(
                 ExportExplanation(
                     summary=item.explanation.summary,
-                    why=item.explanation.why,
+                    best_move_rationale=item.explanation.best_move_rationale,
+                    missed_opportunities=item.explanation.missed_opportunities,
+                    consequences=item.explanation.consequences,
                     alternatives=item.explanation.alternatives,
                     uncertainty=item.explanation.uncertainty,
                 )

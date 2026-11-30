@@ -6,6 +6,8 @@ import {
   lockLlm,
   profileRequestReady,
   llmFailureMessage,
+  explanationFingerprint,
+  explanationCacheState,
   requestExplanation,
   requestOverallSummary,
   unlockLlm,
@@ -598,6 +600,9 @@ function initializeAnalysis() {
   const assessmentKeyBadge = root.querySelector(
     "[data-assessment-key-badge]"
   );
+  const assessmentExplain = root.querySelector(
+    "[data-assessment-explain]"
+  );
   const positionFacts = root.querySelector("[data-position-facts]");
   const assessmentQuality = root.querySelector("[data-assessment-quality]");
   const assessmentTags = root.querySelector("[data-assessment-tags]");
@@ -645,9 +650,20 @@ function initializeAnalysis() {
   const workspaceRestore = root.querySelector("[data-workspace-restore]");
   const workspaceDiscard = root.querySelector("[data-workspace-discard]");
   const explanationSection = root.querySelector("[data-explanation-section]");
+  const explanationKeyHint = root.querySelector(
+    "[data-explanation-key-hint]"
+  );
   const explanationOutput = root.querySelector("[data-explanation-output]");
   const explanationSummary = root.querySelector("[data-explanation-summary]");
-  const explanationWhy = root.querySelector("[data-explanation-why]");
+  const explanationBestRationale = root.querySelector(
+    "[data-explanation-best-rationale]"
+  );
+  const explanationMissed = root.querySelector(
+    "[data-explanation-missed]"
+  );
+  const explanationConsequences = root.querySelector(
+    "[data-explanation-consequences]"
+  );
   const explanationAlternatives = root.querySelector("[data-explanation-alternatives]");
   const explanationUncertainty = root.querySelector("[data-explanation-uncertainty]");
   const explanationStale = root.querySelector("[data-explanation-stale]");
@@ -948,7 +964,8 @@ function initializeAnalysis() {
       staleElement.hidden = !stale;
     }
     if (explanationGenerate) {
-      explanationGenerate.disabled = stale;
+      explanationGenerate.disabled =
+        stale || !activeAssessment?.is_key;
     }
     if (positionSummaryPreview) {
       positionSummaryPreview.disabled = stale;
@@ -1301,6 +1318,7 @@ function initializeAnalysis() {
     assessmentMateBefore.textContent = "";
     assessmentMateAfter.textContent = "";
     assessmentKeyBadge.hidden = true;
+    assessmentExplain.hidden = true;
     if (positionFacts) {
       positionFacts.replaceChildren();
     }
@@ -1491,6 +1509,30 @@ function initializeAnalysis() {
     assessmentAfterFen.textContent = assessment.actual_move.fen;
     assessmentOutcome.textContent = terminalText(assessment.terminal);
     assessmentOutcome.hidden = !assessment.terminal;
+    assessmentExplain.hidden =
+      !assessment.is_key || !credentialFeaturesAvailable;
+    explanationGenerate.disabled = stale || !assessment.is_key;
+  }
+
+  function positionExplanationPayload() {
+    return {
+      source: "position",
+      schema_version: SCHEMA_VERSION,
+      rules_version: RULES_VERSION,
+      wdl_status: activeResult?.wdlStatus || null,
+      position: activePosition
+        ? {
+            fen: activePosition.fen,
+            side_to_move: activePosition.side_to_move,
+            terminal: activePosition.terminal,
+            actual_move: activePosition.actual_move,
+          }
+        : null,
+      assessment: activeAssessment,
+      best_line: currentLines[0] || null,
+      candidate_lines: currentLines,
+      engine: activeResult?.engine || null,
+    };
   }
 
   function renderExplanation(explanation, meta) {
@@ -1500,25 +1542,45 @@ function initializeAnalysis() {
       explanationStale.hidden = true;
       return;
     }
-    if (!explanation) {
-      explanationSection.hidden = Boolean(
-        !activePosition || activePosition.terminal
-      );
+    if (!activePosition) {
+      explanationSection.hidden = true;
       explanationOutput.hidden = true;
       explanationStale.hidden = true;
       return;
     }
     explanationSection.hidden = false;
-    explanationOutput.hidden = false;
-    explanationSummary.textContent = explanation.summary;
-    explanationWhy.textContent = explanation.why;
-    explanationAlternatives.textContent = explanation.alternatives;
-    explanationUncertainty.textContent = explanation.uncertainty;
+    explanationGenerate.disabled =
+      stale || !activeAssessment?.is_key;
+    if (explanationKeyHint) {
+      explanationKeyHint.hidden =
+        !activeAssessment || activeAssessment.is_key;
+    }
+    if (!explanation) {
+      explanationOutput.hidden = true;
+      explanationStale.hidden = true;
+      return;
+    }
     const profile = loadLlmProfile();
-    explanationStale.hidden =
-      !profile ||
-      !meta ||
-      (profile.language === meta.language && profile.audience === meta.audience);
+    const cache = explanationCacheState(
+      positionExplanationPayload(),
+      profile,
+      meta
+    );
+    explanationStale.hidden = cache.valid;
+    explanationOutput.hidden = !cache.valid;
+    if (!cache.valid) {
+      return;
+    }
+    explanationSummary.textContent = explanation.summary;
+    explanationBestRationale.textContent =
+      explanation.best_move_rationale;
+    explanationMissed.textContent =
+      explanation.missed_opportunities;
+    explanationConsequences.textContent =
+      explanation.consequences;
+    explanationAlternatives.textContent =
+      explanation.alternatives || "—";
+    explanationUncertainty.textContent = explanation.uncertainty;
   }
 
   function renderPositionSummary(summary, meta) {
@@ -1552,17 +1614,53 @@ function initializeAnalysis() {
     };
   }
 
+  function validPositionExplanation() {
+    const profile = loadLlmProfile();
+    if (!activeResult?.explanation || !activeResult.explanationMeta) {
+      return null;
+    }
+    const cache = explanationCacheState(
+      positionExplanationPayload(),
+      profile,
+      activeResult.explanationMeta
+    );
+    return cache.valid ? activeResult.explanation : null;
+  }
+
+  function validPositionSummary() {
+    const profile = loadLlmProfile();
+    if (
+      !activeResult?.summaryExplanation ||
+      !activeResult.summaryMeta ||
+      !profile
+    ) {
+      return null;
+    }
+    return profile.language === activeResult.summaryMeta.language &&
+      profile.audience === activeResult.summaryMeta.audience
+      ? activeResult.summaryExplanation
+      : null;
+  }
+
   function positionComment(includeExplanations) {
     if (!includeExplanations) return null;
     const parts = [];
-    const explanation = activeResult?.explanation;
+    const explanation = validPositionExplanation();
     if (explanation) {
       parts.push(`Explanation: ${explanation.summary}`);
-      parts.push(`Why: ${explanation.why}`);
-      parts.push(`Alternatives: ${explanation.alternatives}`);
+      parts.push(
+        `Best move rationale: ${explanation.best_move_rationale}`
+      );
+      parts.push(
+        `Missed opportunities: ${explanation.missed_opportunities}`
+      );
+      parts.push(`Consequences: ${explanation.consequences}`);
+      if (explanation.alternatives) {
+        parts.push(`Alternatives: ${explanation.alternatives}`);
+      }
       parts.push(`Uncertainty: ${explanation.uncertainty}`);
     }
-    const summary = activeResult?.summaryExplanation;
+    const summary = validPositionSummary();
     if (summary) {
       parts.push(`Summary: ${summary.summary}`);
       parts.push(`Uncertainty: ${summary.uncertainty}`);
@@ -1595,14 +1693,20 @@ function initializeAnalysis() {
   function handlePositionMarkdownExport() {
     if (!activeResult || !activePosition) return;
     const includeExplanations = exportExplanations.checked;
+    const explanation = includeExplanations
+      ? validPositionExplanation()
+      : null;
+    const result = explanation
+      ? activeResult
+      : { ...activeResult, explanation: null };
     const markdown = buildPositionMarkdown({
       text: exportText,
       qualityLabels: messages.moveClasses,
       inputFen: activePosition.fen,
-      result: activeResult,
+      result,
       assessment: activeAssessment,
       summaryExplanation: includeExplanations
-        ? activeResult.summaryExplanation
+        ? validPositionSummary()
         : null,
       includeExplanations,
       provenance: exportProvenance(),
@@ -2236,12 +2340,25 @@ function initializeAnalysis() {
   window.addEventListener("chessfen:llm-lock", () => {
     explanationStatus.textContent = llmText.locked_timeout;
   });
+  assessmentExplain?.addEventListener("click", () => {
+    root
+      .querySelector(
+        '[data-analysis-tablist] [data-tab-name="explanations"]'
+      )
+      ?.click();
+    explanationGenerate?.focus();
+  });
+
   root.querySelector("[data-explanation-generate]")?.addEventListener(
     "click",
     async () => {
       if (explanationBusy) return;
       if (stale) {
         explanationStatus.textContent = messages.stale;
+        return;
+      }
+      if (!activeAssessment?.is_key) {
+        explanationStatus.textContent = uiText.key_only_explanation;
         return;
       }
       explanationBusy = true;
@@ -2266,13 +2383,8 @@ function initializeAnalysis() {
           }
         }
         explanationStatus.textContent = llmText.generating;
-        const result = await requestExplanation(profile, {
-          fen: activePosition.fen,
-          side_to_move: activePosition.side_to_move,
-          candidate_lines: currentLines,
-          assessment: activeAssessment,
-          actual_move: activePosition.actual_move,
-        });
+        const payload = positionExplanationPayload();
+        const result = await requestExplanation(profile, payload);
         if (!result.ok) {
           explanationStatus.textContent = failureMessage(
             result.code,
@@ -2287,6 +2399,7 @@ function initializeAnalysis() {
           audience: profile.audience,
           provider: profile.provider,
           model: profile.model,
+          fingerprint: explanationFingerprint(payload, profile),
         };
         renderExplanation(result.explanation, meta);
         if (activeResult) {

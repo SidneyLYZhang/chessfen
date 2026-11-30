@@ -37,7 +37,9 @@ _SECOND_PGN = """[Event "Second"]
 """
 _EXPLANATION = ExportExplanation(
     summary="Central pressure.",
-    why="Candidate Lines support the centre.",
+    best_move_rationale="The best line controls the centre.",
+    missed_opportunities="The actual move omitted the central pawn break.",
+    consequences="Black equalises after the actual move.",
     alternatives="The second line is playable.",
     uncertainty="Strategic intent is limited.",
 )
@@ -89,6 +91,18 @@ def test_game_export_preserves_source_and_attaches_annotations() -> None:
     assert "Move class: Normal." in (first.comment or "")
     assert "Tags: Best." in (first.comment or "")
     assert "Central pressure." in (first.comment or "")
+    assert (
+        "Best move rationale: The best line controls the centre."
+        in (first.comment or "")
+    )
+    assert (
+        "Missed opportunities: The actual move omitted the central pawn break."
+        in (first.comment or "")
+    )
+    assert (
+        "Consequences: Black equalises after the actual move."
+        in (first.comment or "")
+    )
     assert first.nags == set()
     second = first.next()
     assert second is not None
@@ -197,7 +211,9 @@ def test_game_export_rejects_invalid_ply_and_comment_braces() -> None:
                 mate_loss=False,
                 explanation=ExportExplanation(
                     summary="braces } here",
-                    why="why",
+                    best_move_rationale="rationale",
+                    missed_opportunities="missed",
+                    consequences="consequence",
                     alternatives="alt",
                     uncertainty="unknown",
                 ),

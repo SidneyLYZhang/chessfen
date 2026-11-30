@@ -169,6 +169,7 @@
             <div><dt>{% trans %}Evidence{% endtrans %}</dt><dd data-game-detail-evidence></dd></div>
             <div><dt>{% trans %}Terminal{% endtrans %}</dt><dd data-game-detail-terminal></dd></div>
           </dl>
+          <button class="secondary-button small-button" type="button" data-game-detail-explain hidden>{% trans %}Explain this Key Ply{% endtrans %}</button>
           <div class="analysis-fact-groups">
             <div data-game-exact></div>
             <div data-game-indicators></div>
@@ -194,13 +195,22 @@
         <section class="analysis-lines" data-game-explanation-section hidden aria-labelledby="game-explanation-title">
           <h3 id="game-explanation-title">{% trans %}Explanation{% endtrans %}</h3>
           <p class="field-hint"><a href="/settings">{% trans %}Configure LLM Profile{% endtrans %}</a></p>
+          <p class="field-hint" data-game-explanation-key-hint hidden>{% trans %}Detailed Explanations are available only for Key Plies.{% endtrans %}</p>
           <div data-game-explanation-output hidden>
+            <p class="field-label">{% trans %}Summary{% endtrans %}</p>
             <p data-game-explanation-summary></p>
-            <p data-game-explanation-why></p>
+            <p class="field-label">{% trans %}Best move rationale{% endtrans %}</p>
+            <p data-game-explanation-best-rationale></p>
+            <p class="field-label">{% trans %}Missed opportunities{% endtrans %}</p>
+            <p data-game-explanation-missed></p>
+            <p class="field-label">{% trans %}Consequences{% endtrans %}</p>
+            <p data-game-explanation-consequences></p>
+            <p class="field-label">{% trans %}Alternatives{% endtrans %}</p>
             <p data-game-explanation-alternatives></p>
+            <p class="field-label">{% trans %}Uncertainty{% endtrans %}</p>
             <p data-game-explanation-uncertainty></p>
           </div>
-          <p class="form-error" data-game-explanation-stale hidden>{% trans %}Explanation language or audience changed; regenerate to refresh it.{% endtrans %}</p>
+          <p class="form-error" data-game-explanation-stale hidden>{% trans %}Explanation inputs changed; regenerate to refresh it.{% endtrans %}</p>
           <div class="field">
             <label class="field-label" for="game-explanation-passphrase">{% trans %}Passphrase{% endtrans %}</label>
             <input class="text-input" id="game-explanation-passphrase" type="password" autocomplete="current-password" data-game-explanation-passphrase>
