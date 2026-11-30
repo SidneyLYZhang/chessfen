@@ -16,6 +16,7 @@ from chessfen.analysis import (
     CandidateInput,
     CandidateLine,
     MoveClass,
+    PositionAnalysis,
     ScoreKind,
     TurningLevel,
     WDL,
@@ -37,7 +38,10 @@ from chessfen.analysis_export import (
 from chessfen.game_analysis import (
     MAX_GAME_PLIES,
     GameAnalysis,
+    PawnStructureChange,
+    PlyIndicators,
     analyze_game,
+    position_indicators,
 )
 from chessfen.limits import PGN_MAX_BYTES
 from chessfen.pgn import (
@@ -593,6 +597,36 @@ def analysis_export_position_pgn(
     )
 
 
+def _position_actual_payload(
+    position: PositionAnalysis,
+) -> dict[str, object] | None:
+    actual = position.actual_move
+    if actual is None:
+        return None
+    payload = asdict(actual)
+    before = position_indicators(parse_analysis_fen(actual.before_fen))
+    after = position_indicators(parse_analysis_fen(actual.after_fen))
+    payload["indicators"] = asdict(
+        PlyIndicators(
+            doubled_pawns=after.doubled_pawns,
+            isolated_pawns=after.isolated_pawns,
+            passed_pawns=after.passed_pawns,
+            open_files=after.open_files,
+            king_zone_attackers=after.king_zone_attackers,
+            pawn_structure_change=PawnStructureChange(
+                doubled_pawns=after.doubled_pawns
+                - before.doubled_pawns,
+                isolated_pawns=after.isolated_pawns
+                - before.isolated_pawns,
+                passed_pawns=after.passed_pawns
+                - before.passed_pawns,
+                open_files=after.open_files - before.open_files,
+            ),
+        )
+    )
+    return payload
+
+
 @router.post("/analysis/position")
 def analysis_position(
     request: Request, payload: PositionRequest
@@ -613,11 +647,7 @@ def analysis_position(
             "terminal": (
                 asdict(position.terminal) if position.terminal is not None else None
             ),
-            "actual_move": (
-                asdict(position.actual_move)
-                if position.actual_move is not None
-                else None
-            ),
+            "actual_move": _position_actual_payload(position),
             "candidate_lines": [],
         }
     )

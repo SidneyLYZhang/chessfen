@@ -36,6 +36,7 @@
 {% include "analysis_llm_messages.html" %}
 {% include "analysis_ui_messages.html" %}
 {% include "analysis_export_messages.html" %}
+{% include "analysis_fact_messages.html" %}
 
 <noscript>
   <p class="form-error">{% if is_game %}{% trans %}PGN Game analysis needs JavaScript because Stockfish runs in your browser.{% endtrans %}{% else %}{% trans %}Position analysis needs JavaScript because Stockfish runs in your browser.{% endtrans %}{% endif %}</p>
@@ -188,11 +189,21 @@
         <button type="button" role="tab" id="position-tab-explanations" aria-controls="position-panel-explanations" aria-selected="false" tabindex="-1" data-tab-name="explanations">{% trans %}Explanations{% endtrans %}</button>
       </div>
       <div id="position-panel-assessment" role="tabpanel" aria-labelledby="position-tab-assessment" data-analysis-panel="assessment" hidden>
-        <section class="analysis-assessment" data-analysis-assessment hidden aria-labelledby="assessment-title">
+        <section class="analysis-assessment" data-analysis-assessment hidden aria-live="polite" aria-labelledby="assessment-title">
           <h3 id="assessment-title">{% trans %}Move assessment{% endtrans %}</h3>
+          <p class="analysis-badges">
+            <span class="analysis-badge analysis-badge-key" data-assessment-key-badge hidden>{% trans %}Key Ply{% endtrans %}</span>
+          </p>
           <dl class="analysis-assessment-facts">
             <div><dt>{% trans %}Actual move{% endtrans %}</dt><dd data-assessment-actual></dd></div>
             <div><dt>{% trans %}Best move{% endtrans %}</dt><dd data-assessment-best></dd></div>
+            <div><dt>{% trans %}Best line PV{% endtrans %}</dt><dd data-assessment-best-pv></dd></div>
+            <div><dt>{% trans %}Evaluation before{% endtrans %}</dt><dd data-assessment-eval-before></dd></div>
+            <div><dt>{% trans %}Evaluation after{% endtrans %}</dt><dd data-assessment-eval-after></dd></div>
+            <div><dt>{% trans %}Win probability before{% endtrans %}</dt><dd data-assessment-win-before></dd></div>
+            <div><dt>{% trans %}Win probability after{% endtrans %}</dt><dd data-assessment-win-after></dd></div>
+            <div><dt>{% trans %}Mate state before{% endtrans %}</dt><dd data-assessment-mate-before></dd></div>
+            <div><dt>{% trans %}Mate state after{% endtrans %}</dt><dd data-assessment-mate-after></dd></div>
             <div><dt>{% trans %}Move class{% endtrans %}</dt><dd data-assessment-quality></dd></div>
             <div><dt>{% trans %}Tags{% endtrans %}</dt><dd data-assessment-tags></dd></div>
             <div><dt>{% trans %}Win-rate loss{% endtrans %}</dt><dd data-assessment-loss-pct></dd></div>
@@ -208,8 +219,9 @@
           <p class="field-hint" data-assessment-turning-note hidden></p>
           <p class="field-hint" data-assessment-only-legal hidden>{% trans %}Only one legal move was available.{% endtrans %}</p>
           <p class="analysis-terminal" data-assessment-outcome hidden></p>
-          <p class="field-label">{% trans %}After Position{% endtrans %}</p>
-          <pre class="analysis-after-fen" data-assessment-after-fen></pre>
+          <p class="field-label" hidden>{% trans %}After Position{% endtrans %}</p>
+          <pre class="analysis-after-fen" data-assessment-after-fen hidden></pre>
+          <div class="analysis-fact-groups" data-position-facts></div>
         </section>
         <p class="analysis-empty-note" data-assessment-empty>{% trans %}Supply an Actual move to assess it.{% endtrans %}</p>
       </div>

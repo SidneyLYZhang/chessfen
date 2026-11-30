@@ -1763,6 +1763,33 @@ msgstr "降级判断"
 msgid "Great"
 msgstr "佳着"
 
+msgid "Best line PV"
+msgstr "最佳候选 PV"
+
+msgid "Ply details"
+msgstr "Ply 详情"
+
+msgid "Only Key Plies"
+msgstr "仅关键半步"
+
+msgid "Win probability before"
+msgstr "走前胜率"
+
+msgid "Win probability after"
+msgstr "走后胜率"
+
+msgid "Mate state before"
+msgstr "走前将杀状态"
+
+msgid "Mate state after"
+msgstr "走后将杀状态"
+
+msgid "Terminal"
+msgstr "终局"
+
+msgid "Select a Ply to see deterministic details."
+msgstr "选择一步棋以查看确定性详情。"
+
 msgid "Miss"
 msgstr "错失"
 
@@ -1771,6 +1798,96 @@ msgstr "Stockfish 返回了混合的 WDL 证据。请在估算模式下重新分
 
 msgid "Native WDL was unavailable. Estimated WDL evidence is shown; use Restart to retry native WDL."
 msgstr "原生 WDL 不可用，当前显示估算 WDL 证据；可使用“重新开始”重试原生 WDL。"
+
+msgid "Before FEN"
+msgstr "走前 FEN"
+
+msgid "After FEN"
+msgstr "走后 FEN"
+
+msgid "Piece"
+msgstr "棋子"
+
+msgid "Pawn"
+msgstr "兵"
+
+msgid "Knight"
+msgstr "马"
+
+msgid "Bishop"
+msgstr "象"
+
+msgid "Rook"
+msgstr "车"
+
+msgid "Queen"
+msgstr "后"
+
+msgid "King"
+msgstr "王"
+
+msgid "Captured piece"
+msgstr "被吃棋子"
+
+msgid "Captured colour"
+msgstr "被吃方"
+
+msgid "Promotion"
+msgstr "升变"
+
+msgid "Capture"
+msgstr "吃子"
+
+msgid "Check"
+msgstr "将军"
+
+msgid "Checkmate"
+msgstr "将死"
+
+msgid "Castling"
+msgstr "易位"
+
+msgid "Material change"
+msgstr "子力变化"
+
+msgid "Pieces"
+msgstr "棋子数"
+
+msgid "Legal move count"
+msgstr "合法着法数"
+
+msgid "Castling rights before"
+msgstr "走前易位权"
+
+msgid "Castling rights after"
+msgstr "走后易位权"
+
+msgid "Attacked pieces before"
+msgstr "走前被攻击棋子"
+
+msgid "Attacked pieces after"
+msgstr "走后被攻击棋子"
+
+msgid "Doubled pawns"
+msgstr "叠兵"
+
+msgid "Isolated pawns"
+msgstr "孤兵"
+
+msgid "Passed pawns"
+msgstr "通路兵"
+
+msgid "Open files"
+msgstr "开放线"
+
+msgid "King-zone attackers"
+msgstr "王区攻击者"
+
+msgid "Pawn-structure change"
+msgstr "兵型变化"
+
+msgid "None"
+msgstr "无"
 
 msgid "Analysis source"
 msgstr "分析来源"
@@ -1786,9 +1903,6 @@ msgstr "在浏览器中用 Stockfish 分析主线每一步，并查看候选变�
 
 msgid "Click a point to inspect a Ply"
 msgstr "点击数据点查看对应 Ply。"
-
-msgid "Select a Ply to see exact facts and heuristic indicators."
-msgstr "选择一个 Ply 查看精确事实与启发式指标。"
 
 msgid "Supply an Actual move to assess it."
 msgstr "提供实际走法后进行评估。"

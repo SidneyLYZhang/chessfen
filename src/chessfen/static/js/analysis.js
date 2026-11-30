@@ -25,6 +25,7 @@ import {
   exportPgn,
 } from "/static/js/analysis-export.js";
 import { credentialSecurityAvailable } from "/static/js/analysis-credential.js";
+import { renderFactGroups } from "/static/js/analysis-facts.js";
 import { readMessages } from "/static/js/ui-messages.js";
 
 const STORED = (() => {
@@ -531,6 +532,7 @@ function initializeAnalysis() {
     return;
   }
   const uiText = readMessages("ui-message");
+  const factText = readMessages("fact-message");
   const usageText = (usage) =>
     usage
       ? uiText.token_usage
@@ -572,6 +574,31 @@ function initializeAnalysis() {
   const assessmentEmpty = root.querySelector("[data-assessment-empty]");
   const assessmentActual = root.querySelector("[data-assessment-actual]");
   const assessmentBest = root.querySelector("[data-assessment-best]");
+  const assessmentBestPv = root.querySelector(
+    "[data-assessment-best-pv]"
+  );
+  const assessmentEvalBefore = root.querySelector(
+    "[data-assessment-eval-before]"
+  );
+  const assessmentEvalAfter = root.querySelector(
+    "[data-assessment-eval-after]"
+  );
+  const assessmentWinBefore = root.querySelector(
+    "[data-assessment-win-before]"
+  );
+  const assessmentWinAfter = root.querySelector(
+    "[data-assessment-win-after]"
+  );
+  const assessmentMateBefore = root.querySelector(
+    "[data-assessment-mate-before]"
+  );
+  const assessmentMateAfter = root.querySelector(
+    "[data-assessment-mate-after]"
+  );
+  const assessmentKeyBadge = root.querySelector(
+    "[data-assessment-key-badge]"
+  );
+  const positionFacts = root.querySelector("[data-position-facts]");
   const assessmentQuality = root.querySelector("[data-assessment-quality]");
   const assessmentTags = root.querySelector("[data-assessment-tags]");
   const assessmentLossPct = root.querySelector(
@@ -1266,6 +1293,17 @@ function initializeAnalysis() {
     }
     assessmentActual.textContent = "";
     assessmentBest.textContent = "";
+    assessmentBestPv.textContent = "";
+    assessmentEvalBefore.textContent = "";
+    assessmentEvalAfter.textContent = "";
+    assessmentWinBefore.textContent = "";
+    assessmentWinAfter.textContent = "";
+    assessmentMateBefore.textContent = "";
+    assessmentMateAfter.textContent = "";
+    assessmentKeyBadge.hidden = true;
+    if (positionFacts) {
+      positionFacts.replaceChildren();
+    }
     assessmentQuality.textContent = "";
     assessmentTags.textContent = "";
     assessmentLossPct.textContent = "";
@@ -1353,6 +1391,30 @@ function initializeAnalysis() {
     return `W ${percent(wdl[0])} · D ${percent(wdl[1])} · L ${percent(wdl[2])}`;
   }
 
+  function positionExactFacts(actual) {
+    if (!actual) {
+      return null;
+    }
+    return {
+      before_fen: actual.before_fen,
+      after_fen: actual.after_fen,
+      piece: actual.piece,
+      captured_piece: actual.captured_piece,
+      captured_color: actual.captured_color,
+      promotion: actual.promotion,
+      is_capture: actual.is_capture,
+      is_check: actual.is_check,
+      is_checkmate: actual.is_checkmate,
+      is_castling: actual.is_castling,
+      material_change: actual.material_change,
+      legal_move_count: actual.before?.legal_move_count,
+      castling_rights_before: actual.before?.castling_rights,
+      castling_rights: actual.after?.castling_rights,
+      attacked_before: actual.before?.attacked || [],
+      attacked_after: actual.after?.attacked || [],
+    };
+  }
+
   function renderAssessment(assessment) {
     assessmentSection.hidden = false;
     if (assessmentEmpty) {
@@ -1362,6 +1424,35 @@ function initializeAnalysis() {
       `${assessment.actual_move.san} (${assessment.actual_move.uci})`;
     assessmentBest.textContent =
       `${assessment.best_move.san} (${assessment.best_move.uci})`;
+    assessmentBestPv.textContent =
+      currentLines[0]?.moves?.map((move) => move.san).join(" ") ||
+      "—";
+    assessmentEvalBefore.textContent = evaluationText(
+      assessment.best_evaluation
+    );
+    assessmentEvalAfter.textContent = assessment.actual_evaluation
+      ? evaluationText(assessment.actual_evaluation)
+      : terminalText(assessment.terminal) || "—";
+    assessmentWinBefore.textContent =
+      `${(assessment.win_before_S * 100).toFixed(1)}%`;
+    assessmentWinAfter.textContent =
+      `${(assessment.win_after_S * 100).toFixed(1)}%`;
+    assessmentMateBefore.textContent =
+      assessment.mate_before_S === null
+        ? "—"
+        : `M${assessment.mate_before_S}`;
+    assessmentMateAfter.textContent =
+      assessment.mate_after_S === null
+        ? "—"
+        : `M${assessment.mate_after_S}`;
+    assessmentKeyBadge.hidden = !assessment.is_key;
+    renderFactGroups(
+      positionFacts,
+      positionFacts,
+      positionExactFacts(activePosition?.actual_move),
+      activePosition?.actual_move?.indicators || null,
+      factText
+    );
     assessmentQuality.textContent =
       messages.moveClasses[assessment.move_class] || "";
     assessmentTags.textContent = (assessment.tags || [])

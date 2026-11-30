@@ -70,6 +70,13 @@
       data-label-estimated-wdl="{% trans %}Estimated WDL evidence{% endtrans %}"
       data-label-possible-decisive="{% trans %}Possible decisive change{% endtrans %}"
       data-label-key="{% trans %}Key Ply{% endtrans %}"
+      data-label-none="{% trans %}None{% endtrans %}"
+      data-terminal-checkmate-white="{% trans %}Checkmate — White wins.{% endtrans %}"
+      data-terminal-checkmate-black="{% trans %}Checkmate — Black wins.{% endtrans %}"
+      data-terminal-stalemate="{% trans %}Draw by stalemate.{% endtrans %}"
+      data-terminal-insufficient-material="{% trans %}Draw by insufficient material.{% endtrans %}"
+      data-terminal-seventyfive-moves="{% trans %}Draw by the seventy-five-move rule.{% endtrans %}"
+      data-label-mate-loss="{% trans %}Mate loss{% endtrans %}"
       data-mate-white="{% trans %}White has a forced mate.{% endtrans %}"
       data-mate-black="{% trans %}Black has a forced mate.{% endtrans %}"
       data-status-analyzing="{% trans %}Analyzing Position{% endtrans %}"
@@ -135,14 +142,37 @@
         <button type="button" role="tab" id="game-tab-explanations" aria-controls="game-panel-explanations" aria-selected="false" tabindex="-1" data-tab-name="explanations">{% trans %}Explanations{% endtrans %}</button>
       </div>
       <div id="game-panel-plies" role="tabpanel" aria-labelledby="game-tab-plies" data-analysis-panel="plies">
+        <div class="game-move-toolbar">
+          <label class="check-field">
+            <input type="checkbox" data-game-key-filter>
+            {% trans %}Only Key Plies{% endtrans %}
+          </label>
+        </div>
         <div class="game-move-list" data-game-moves role="group" aria-label="{% trans %}Mainline moves{% endtrans %}"></div>
-        <section class="analysis-assessment">
-          <h3>{% trans %}Structured facts{% endtrans %}</h3>
-          <p class="analysis-empty-note" data-game-facts-empty>{% trans %}Select a Ply to see exact facts and heuristic indicators.{% endtrans %}</p>
-          <dl class="analysis-assessment-facts" data-game-facts>
-            <div><dt>{% trans %}Exact facts{% endtrans %}</dt><dd data-game-exact></dd></div>
-            <div><dt>{% trans %}Heuristic indicators{% endtrans %}</dt><dd data-game-indicators></dd></div>
+        <p class="analysis-empty-note" data-game-facts-empty>{% trans %}Select a Ply to see deterministic details.{% endtrans %}</p>
+        <section class="analysis-assessment analysis-ply-detail" data-game-detail hidden aria-live="polite" aria-labelledby="game-detail-title">
+          <h3 id="game-detail-title">{% trans %}Ply details{% endtrans %}</h3>
+          <p class="analysis-badges" data-game-detail-badges></p>
+          <dl class="analysis-assessment-facts">
+            <div><dt>{% trans %}Actual move{% endtrans %}</dt><dd data-game-detail-actual></dd></div>
+            <div><dt>{% trans %}Best move{% endtrans %}</dt><dd data-game-detail-best></dd></div>
+            <div><dt>{% trans %}Best line PV{% endtrans %}</dt><dd data-game-detail-pv></dd></div>
+            <div><dt>{% trans %}Win-rate loss{% endtrans %}</dt><dd data-game-detail-loss></dd></div>
+            <div><dt>CPL</dt><dd data-game-detail-cpl></dd></div>
+            <div><dt>{% trans %}Turning Point{% endtrans %}</dt><dd data-game-detail-turning></dd></div>
+            <div><dt>{% trans %}Win probability before{% endtrans %}</dt><dd data-game-detail-win-before></dd></div>
+            <div><dt>{% trans %}Win probability after{% endtrans %}</dt><dd data-game-detail-win-after></dd></div>
+            <div><dt>{% trans %}Evaluation before{% endtrans %}</dt><dd data-game-detail-eval-before></dd></div>
+            <div><dt>{% trans %}Evaluation after{% endtrans %}</dt><dd data-game-detail-eval-after></dd></div>
+            <div><dt>{% trans %}WDL before{% endtrans %}</dt><dd data-game-detail-wdl-before></dd></div>
+            <div><dt>{% trans %}WDL after{% endtrans %}</dt><dd data-game-detail-wdl-after></dd></div>
+            <div><dt>{% trans %}Evidence{% endtrans %}</dt><dd data-game-detail-evidence></dd></div>
+            <div><dt>{% trans %}Terminal{% endtrans %}</dt><dd data-game-detail-terminal></dd></div>
           </dl>
+          <div class="analysis-fact-groups">
+            <div data-game-exact></div>
+            <div data-game-indicators></div>
+          </div>
         </section>
       </div>
       <div id="game-panel-lines" role="tabpanel" aria-labelledby="game-tab-lines" data-analysis-panel="lines" hidden>

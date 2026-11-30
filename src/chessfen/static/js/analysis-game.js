@@ -26,6 +26,7 @@ import {
 } from "/static/js/analysis-export.js";
 import { EngineSupervisor, engineCandidates } from "/static/js/analysis.js";
 import { credentialSecurityAvailable } from "/static/js/analysis-credential.js";
+import { renderFactGroups } from "/static/js/analysis-facts.js";
 import { readMessages } from "/static/js/ui-messages.js";
 
 const SEARCH_DEPTH = 18;
@@ -62,7 +63,39 @@ function initializeGameAnalysis() {
   const exactElement = document.querySelector("[data-game-exact]");
   const indicatorsElement = document.querySelector("[data-game-indicators]");
   const factsEmpty = document.querySelector("[data-game-facts-empty]");
-  const factsList = document.querySelector("[data-game-facts]");
+  const detailSection = document.querySelector("[data-game-detail]");
+  const detailBadges = document.querySelector("[data-game-detail-badges]");
+  const detailActual = document.querySelector("[data-game-detail-actual]");
+  const detailBest = document.querySelector("[data-game-detail-best]");
+  const detailPv = document.querySelector("[data-game-detail-pv]");
+  const detailLoss = document.querySelector("[data-game-detail-loss]");
+  const detailCpl = document.querySelector("[data-game-detail-cpl]");
+  const detailTurning = document.querySelector("[data-game-detail-turning]");
+  const detailWinBefore = document.querySelector(
+    "[data-game-detail-win-before]"
+  );
+  const detailWinAfter = document.querySelector(
+    "[data-game-detail-win-after]"
+  );
+  const detailEvalBefore = document.querySelector(
+    "[data-game-detail-eval-before]"
+  );
+  const detailEvalAfter = document.querySelector(
+    "[data-game-detail-eval-after]"
+  );
+  const detailWdlBefore = document.querySelector(
+    "[data-game-detail-wdl-before]"
+  );
+  const detailWdlAfter = document.querySelector(
+    "[data-game-detail-wdl-after]"
+  );
+  const detailEvidence = document.querySelector(
+    "[data-game-detail-evidence]"
+  );
+  const detailTerminal = document.querySelector(
+    "[data-game-detail-terminal]"
+  );
+  const keyFilter = document.querySelector("[data-game-key-filter]");
   const graph = document.querySelector("[data-game-graph]");
   const moveList = document.querySelector("[data-game-moves]");
   const total = game.positions.length;
@@ -121,6 +154,42 @@ function initializeGameAnalysis() {
       : label;
   }
 
+  function assessmentBadges(assessment) {
+    const badges = [];
+    const moveClass = qualityLabels[assessment.move_class];
+    if (moveClass) {
+      badges.push({ text: moveClass, kind: assessment.move_class });
+    }
+    for (const tag of assessment.tags || []) {
+      badges.push({ text: tagLabels[tag] || tag, kind: tag });
+    }
+    const turning = turningSummary(assessment);
+    if (turning) {
+      badges.push({
+        text: turning,
+        kind: `turning-${assessment.turning_level}`,
+      });
+    }
+    if (assessment.is_key) {
+      badges.push({ text: labels.key, kind: "key" });
+    }
+    return badges;
+  }
+
+  function appendBadges(target, assessment) {
+    if (!target) {
+      return;
+    }
+    target.replaceChildren();
+    for (const badge of assessmentBadges(assessment)) {
+      const node = document.createElement("span");
+      node.className = `analysis-badge analysis-badge-${badge.kind}`;
+      node.dataset.gameBadge = badge.kind;
+      node.textContent = badge.text;
+      target.append(node);
+    }
+  }
+
   function setGameEvidence(status, multipv = 3) {
     const label = evidenceLabels[status] || "";
     if (evidenceElement) {
@@ -135,6 +204,35 @@ function initializeGameAnalysis() {
         : "";
       provenanceElement.hidden = !label;
     }
+  }
+
+  function formatWdl(wdl) {
+    if (!Array.isArray(wdl) || wdl.length !== 3) {
+      return labels.notAvailable;
+    }
+    const percent = (value) => `${(value * 100).toFixed(1)}%`;
+    return `W ${percent(wdl[0])} · D ${percent(wdl[1])} · L ${percent(wdl[2])}`;
+  }
+
+  function terminalText(terminal) {
+    if (!terminal) {
+      return labels.none;
+    }
+    if (terminal.kind === "checkmate") {
+      return terminal.winner === "white"
+        ? labels.checkmateWhite
+        : labels.checkmateBlack;
+    }
+    if (terminal.kind === "stalemate") {
+      return labels.terminalStalemate;
+    }
+    if (terminal.kind === "insufficient_material") {
+      return labels.terminalInsufficient;
+    }
+    if (terminal.kind === "seventyfive_moves") {
+      return labels.terminalSeventyfive;
+    }
+    return labels.none;
   }
   let analysis = null;
   let runToken = 0;
@@ -155,6 +253,7 @@ function initializeGameAnalysis() {
   let explanationBusy = false;
   const llmText = readMessages("llm-message");
   const uiText = readMessages("ui-message");
+  const factText = readMessages("fact-message");
   const failureMessage = (code, fallback) =>
     llmFailureMessage(code, llmText) || fallback;
   const explanations = {};
@@ -180,6 +279,14 @@ function initializeGameAnalysis() {
     wdlSourceMismatch: root.dataset.errorWdlSourceMismatch,
     graph: root.dataset.labelGraph,
     key: root.dataset.labelKey,
+    none: root.dataset.labelNone,
+    notAvailable: "—",
+    checkmateWhite: root.dataset.terminalCheckmateWhite,
+    checkmateBlack: root.dataset.terminalCheckmateBlack,
+    terminalStalemate: root.dataset.terminalStalemate,
+    terminalInsufficient: root.dataset.terminalInsufficientMaterial,
+    terminalSeventyfive: root.dataset.terminalSeventyfiveMoves,
+    mateLoss: root.dataset.labelMateLoss,
     possibleDecisive: root.dataset.labelPossibleDecisive,
     mateWhite: root.dataset.mateWhite,
     mateBlack: root.dataset.mateBlack,
@@ -531,6 +638,60 @@ function initializeGameAnalysis() {
     await renderPlaybackStep();
   }
 
+  function renderPlyDetail(data, normalizedLines) {
+    const assessment = data.assessment;
+    detailSection.hidden = false;
+    if (factsEmpty) {
+      factsEmpty.hidden = true;
+    }
+    appendBadges(detailBadges, assessment);
+    detailActual.textContent =
+      `${assessment.actual_move.san} (${assessment.actual_move.uci})`;
+    detailBest.textContent =
+      `${assessment.best_move.san} (${assessment.best_move.uci})`;
+    detailPv.textContent =
+      normalizedLines[0]?.moves.map((move) => move.san).join(" ") ||
+      labels.notAvailable;
+    detailLoss.textContent = `${Number(assessment.loss_pct).toFixed(1)}%`;
+    detailCpl.textContent = assessment.mate_loss
+      ? labels.mateLoss
+      : assessment.cpl === null
+        ? labels.notAvailable
+        : String(assessment.cpl);
+    const turning =
+      turningLabels[assessment.turning_level] ||
+      assessment.turning_level;
+    detailTurning.textContent =
+      assessment.turning_score === null
+        ? turning
+        : `${turning} · ${Number(
+            assessment.turning_score
+          ).toFixed(3)}`;
+    detailWinBefore.textContent =
+      `${(assessment.win_before_S * 100).toFixed(1)}%`;
+    detailWinAfter.textContent =
+      `${(assessment.win_after_S * 100).toFixed(1)}%`;
+    detailEvalBefore.textContent = evaluationLabel(
+      data.evaluation_before
+    );
+    detailEvalAfter.textContent = evaluationLabel(
+      data.evaluation_after
+    );
+    detailWdlBefore.textContent = formatWdl(assessment.wdl_before_S);
+    detailWdlAfter.textContent = formatWdl(assessment.wdl_after_S);
+    detailEvidence.textContent =
+      evidenceLabels[assessment.metadata?.wdl_status] ||
+      labels.notAvailable;
+    detailTerminal.textContent = terminalText(assessment.terminal);
+    renderFactGroups(
+      exactElement,
+      indicatorsElement,
+      data.exact_facts,
+      data.indicators,
+      factText
+    );
+  }
+
   async function selectPly(ply) {
     const token = (selectRequest += 1);
     activePly = ply;
@@ -549,19 +710,15 @@ function initializeGameAnalysis() {
     evaluation.textContent = evaluationLabel(analysis.evaluations[index]);
     quality.textContent = "";
     linesElement.replaceChildren();
-    exactElement.textContent = "";
-    indicatorsElement.textContent = "";
+    if (detailSection) {
+      detailSection.hidden = ply <= 0;
+    }
     if (factsEmpty) {
       factsEmpty.hidden = ply > 0;
-    }
-    if (factsList) {
-      factsList.hidden = ply <= 0;
     }
     if (ply > 0) {
       const data = analysis.plies[ply - 1];
       quality.textContent = assessmentLabel(data.assessment);
-      exactElement.textContent = JSON.stringify(data.exact_facts);
-      indicatorsElement.textContent = JSON.stringify(data.indicators);
       const normalized = await postJson(root.dataset.linesEndpoint, {
         fen: game.positions[index - 1],
         lines: completed[index - 1].lines,
@@ -592,6 +749,7 @@ function initializeGameAnalysis() {
         item.append(select);
         linesElement.append(item);
       });
+      renderPlyDetail(data, normalizedCandidates);
       renderGameExplanation(ply);
     }
     for (const button of moveList.querySelectorAll("[data-ply]")) {
@@ -690,20 +848,31 @@ function initializeGameAnalysis() {
     initial.dataset.ply = "0";
     initial.textContent = "0";
     moveList.append(initial);
+    const onlyKey = Boolean(keyFilter?.checked);
     for (const ply of analysis.plies) {
+      if (onlyKey && !ply.is_key) {
+        continue;
+      }
       const button = document.createElement("button");
       button.type = "button";
       button.className = "pgn-move-button";
       button.dataset.ply = String(ply.ply);
-      const labelsForMove = [
-        assessmentLabel(ply.assessment),
-        turningSummary(ply.assessment),
-        ply.evaluation_after.text,
-        ply.is_key ? labels.key : "",
-      ].filter(Boolean);
-      button.textContent =
-        `${ply.number}${ply.side === "white" ? "." : "..."} ${ply.san} ` +
-        `[${labelsForMove.join(" · ")}]`;
+      button.dataset.key = ply.is_key ? "true" : "false";
+      button.setAttribute(
+        "aria-current",
+        ply.ply === activePly ? "true" : "false"
+      );
+      const move = document.createElement("span");
+      move.className = "pgn-move-san";
+      move.textContent =
+        `${ply.number}${ply.side === "white" ? "." : "..."} ${ply.san}`;
+      const evaluation = document.createElement("span");
+      evaluation.className = "pgn-move-evaluation";
+      evaluation.textContent = ply.evaluation_after.text;
+      const badges = document.createElement("span");
+      badges.className = "analysis-badges pgn-move-badges";
+      appendBadges(badges, ply.assessment);
+      button.append(move, badges, evaluation);
       moveList.append(button);
     }
   }
@@ -1284,6 +1453,20 @@ function initializeGameAnalysis() {
       }
     });
   }
+
+  keyFilter?.addEventListener("change", () => {
+    if (!analysis) {
+      return;
+    }
+    renderMoveList();
+    if (
+      keyFilter.checked &&
+      activePly > 0 &&
+      !analysis.plies[activePly - 1]?.is_key
+    ) {
+      void selectPly(analysis.key_plies[0] || 0);
+    }
+  });
 
   const pgnForm = document.querySelector(".pgn-form");
   const openedGameInput = {

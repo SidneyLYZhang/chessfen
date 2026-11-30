@@ -562,6 +562,16 @@ def test_browser_labels_a_mate_loss_without_a_fake_centipawn_value(
         expect(
             page.locator("[data-assessment-turning-note]")
         ).to_be_visible()
+        expect(page.locator("[data-assessment-key-badge]")).to_be_visible()
+        expect(page.locator("[data-assessment-best-pv]")).not_to_be_empty()
+        expect(page.locator("[data-position-facts] h4").first).to_have_text(
+            "Exact facts"
+        )
+        expect(page.locator("[data-position-facts]")).not_to_contain_text("{")
+        page.set_viewport_size({"width": 390, "height": 844})
+        assert page.evaluate(
+            "() => document.documentElement.scrollWidth <= window.innerWidth + 1"
+        )
     finally:
         page.unroute("**/tools/analysis/assess", mate_loss_assessment)
 
@@ -928,7 +938,8 @@ def test_browser_cancels_and_continues_a_game_queue(
     )
     expect(page.locator("[data-game-moves] [data-ply]")).to_have_count(3)
     page.locator("[data-graph-ply='2']").click()
-    expect(page.locator("[data-game-quality]")).not_to_be_empty()
+    expect(page.locator("[data-game-detail]")).to_be_visible()
+    expect(page.locator("[data-game-detail-actual]")).to_contain_text("e5")
 
 
 def test_browser_applies_local_multipv_and_resource_settings(
@@ -1259,6 +1270,50 @@ def test_browser_game_shows_best_great_miss_and_key_ply(
             "key_reasons": ["move_quality"],
         }
     )
+    second["exact_facts"] = {
+        "before_fen": _START_FEN,
+        "after_fen": _AFTER_E4_FEN,
+        "piece": "pawn",
+        "captured_piece": None,
+        "captured_color": None,
+        "promotion": None,
+        "is_capture": False,
+        "is_check": False,
+        "is_checkmate": False,
+        "is_castling": False,
+        "material_change": {
+            "white_points": 0,
+            "black_points": 0,
+            "white_pieces": 0,
+            "black_pieces": 0,
+        },
+        "legal_move_count": 20,
+        "castling_rights_before": "KQkq",
+        "castling_rights": "KQkq",
+        "attacked_before": [
+            {
+                "square": "e4",
+                "piece": "pawn",
+                "color": "white",
+                "attackers": 4,
+            }
+        ]
+        * 8,
+        "attacked_after": [],
+    }
+    second["indicators"] = {
+        "doubled_pawns": 0,
+        "isolated_pawns": 0,
+        "passed_pawns": 1,
+        "open_files": 2,
+        "king_zone_attackers": 3,
+        "pawn_structure_change": {
+            "doubled_pawns": 0,
+            "isolated_pawns": 0,
+            "passed_pawns": 1,
+            "open_files": 2,
+        },
+    }
     fake_analysis["plies"].append(second)
     fake_analysis["key_plies"] = [2]
     fake_analysis["evaluations"].append(
@@ -1292,14 +1347,59 @@ def test_browser_game_shows_best_great_miss_and_key_ply(
         "depth 18"
     )
     expect(page.locator("[data-game-moves] [data-ply='1']")).to_contain_text(
-        "Best · Great"
+        "Best"
+    )
+    expect(page.locator("[data-game-moves] [data-ply='1']")).to_contain_text(
+        "Great"
     )
     expect(page.locator("[data-game-moves] [data-ply='2']")).to_contain_text(
-        "Blunder · Miss"
+        "Blunder"
     )
+    expect(page.locator("[data-game-moves] [data-ply='2']")).to_contain_text(
+        "Miss"
+    )
+    page.locator("[data-game-key-filter]").check()
+    expect(
+        page.locator("[data-game-moves] [data-ply]:not([data-ply='0'])")
+    ).to_have_count(1)
+    expect(page.locator("[data-game-moves] [data-ply='1']")).to_have_count(0)
     page.locator("[data-game-moves] [data-ply='2']").click()
     expect(page.locator("[data-game-quality]")).to_have_text(
         "Blunder · Miss"
+    )
+    expect(page.locator("[data-game-detail]")).to_be_visible()
+    expect(page.locator("[data-game-detail-badges]")).to_contain_text("Miss")
+    expect(page.locator("[data-game-detail-pv]")).not_to_be_empty()
+    expect(page.locator("[data-game-detail-wdl-before]")).to_contain_text(
+        "W "
+    )
+    expect(page.locator("[data-game-exact] h4")).to_have_text(
+        "Exact facts"
+    )
+    expect(page.locator("[data-game-indicators] h4")).to_have_text(
+        "Heuristic indicators"
+    )
+    expect(page.locator("[data-game-exact]")).not_to_contain_text("{")
+    expect(page.locator("[data-game-indicators]")).not_to_contain_text("{")
+    page.set_viewport_size({"width": 390, "height": 844})
+    assert page.evaluate(
+        "() => document.documentElement.scrollWidth <= window.innerWidth + 1"
+    )
+    assert page.evaluate(
+        """() => {
+          const boxes = [...document.querySelectorAll(
+            "[data-game-exact] .analysis-fact-list > div"
+          )].map((node) => node.getBoundingClientRect());
+          return boxes.every((left, index) =>
+            boxes.every((right, other) =>
+              index === other ||
+              left.right <= right.left ||
+              right.right <= left.left ||
+              left.bottom <= right.top ||
+              right.bottom <= left.top
+            )
+          );
+        }"""
     )
     page.unroute("**/tools/analysis/game/results", game_results)
 
@@ -2516,8 +2616,50 @@ def _single_ply_game_analysis() -> dict[str, Any]:
                     "value": -80,
                     "text": "-0.80",
                 },
-                "exact_facts": {},
-                "indicators": {},
+                "exact_facts": {
+                    "before_fen": _START_FEN,
+                    "after_fen": _AFTER_E4_FEN,
+                    "piece": "pawn",
+                    "captured_piece": None,
+                    "captured_color": None,
+                    "promotion": None,
+                    "is_capture": False,
+                    "is_check": False,
+                    "is_checkmate": False,
+                    "is_castling": False,
+                    "material_change": {
+                        "white_points": 0,
+                        "black_points": 0,
+                        "white_pieces": 0,
+                        "black_pieces": 0,
+                    },
+                    "legal_move_count": 20,
+                    "castling_rights_before": "KQkq",
+                    "castling_rights": "KQkq",
+                    "attacked_before": [
+                        {
+                            "square": "e4",
+                            "piece": "pawn",
+                            "color": "white",
+                            "attackers": 3,
+                        }
+                    ]
+                    * 8,
+                    "attacked_after": [],
+                },
+                "indicators": {
+                    "doubled_pawns": 0,
+                    "isolated_pawns": 0,
+                    "passed_pawns": 1,
+                    "open_files": 2,
+                    "king_zone_attackers": 3,
+                    "pawn_structure_change": {
+                        "doubled_pawns": 0,
+                        "isolated_pawns": 0,
+                        "passed_pawns": 1,
+                        "open_files": 2,
+                    },
+                },
             }
         ],
         "key_plies": [1],
@@ -5685,6 +5827,32 @@ def test_browser_localized_game_result_mobile_layout(
     expect(page.locator("[data-game-moves] [data-ply='1']")).to_be_visible(
         timeout=30_000
     )
+    labels = {
+        "en": ("Only Key Plies", "Exact facts"),
+        "zh": ("仅关键半步", "确定事实"),
+        "de": ("Nur Schlüsselzüge", "Exakte Fakten"),
+    }[language]
+    expect(page.locator(".game-move-toolbar")).to_contain_text(labels[0])
+    page.locator("[data-game-moves] [data-ply='1']").click()
+    expect(page.locator("[data-game-detail]")).to_be_visible()
+    expect(page.locator("[data-game-exact] h4")).to_have_text(labels[1])
+    expect(page.locator("[data-game-detail-pv]")).not_to_be_empty()
+    assert page.evaluate(
+        """() => {
+          const boxes = [...document.querySelectorAll(
+            "[data-game-exact] .analysis-fact-list > div"
+          )].map((node) => node.getBoundingClientRect());
+          return boxes.every((left, index) =>
+            boxes.every((right, other) =>
+              index === other ||
+              left.right <= right.left ||
+              right.right <= left.left ||
+              left.bottom <= right.top ||
+              right.bottom <= left.top
+            )
+          );
+        }"""
+    )
     assert page.evaluate(
         "() => document.documentElement.scrollWidth <= window.innerWidth + 1"
     )
@@ -6027,7 +6195,7 @@ def test_browser_analysis_accessibility_and_mobile_layout(
         "Best|Great|Miss|Inaccuracy|Mistake|Blunder",
         move_text,
     )
-    assert re.search(r"\[[^\]·]+ · [+-]?(?:\d+\.\d+|M\d+)", move_text)
+    assert re.search(r"[+-]?(?:\d+\.\d+|M\d+)", move_text)
     assert page.evaluate(
         """() => {
           const result = document.querySelector(

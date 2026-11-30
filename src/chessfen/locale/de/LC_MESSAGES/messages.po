@@ -1763,6 +1763,33 @@ msgstr "Eingeschränkt"
 msgid "Great"
 msgstr "Stark"
 
+msgid "Best line PV"
+msgstr "Beste Zugfolge"
+
+msgid "Ply details"
+msgstr "Halbzugdetails"
+
+msgid "Only Key Plies"
+msgstr "Nur Schlüsselzüge"
+
+msgid "Win probability before"
+msgstr "Gewinnwahrscheinlichkeit vorher"
+
+msgid "Win probability after"
+msgstr "Gewinnwahrscheinlichkeit nachher"
+
+msgid "Mate state before"
+msgstr "Mattstatus vorher"
+
+msgid "Mate state after"
+msgstr "Mattstatus nachher"
+
+msgid "Terminal"
+msgstr "Endstellung"
+
+msgid "Select a Ply to see deterministic details."
+msgstr "Wähle einen Halbzug, um deterministische Details zu sehen."
+
 msgid "Miss"
 msgstr "Verpasst"
 
@@ -1771,6 +1798,96 @@ msgstr "Stockfish lieferte gemischte WDL-Evidenz. Starte die Analyse im Schätzm
 
 msgid "Native WDL was unavailable. Estimated WDL evidence is shown; use Restart to retry native WDL."
 msgstr "Native WDL war nicht verfügbar. Es wird geschätzte WDL-Evidenz angezeigt; nutze Neustart, um native WDL erneut zu versuchen."
+
+msgid "Before FEN"
+msgstr "FEN vorher"
+
+msgid "After FEN"
+msgstr "FEN nachher"
+
+msgid "Piece"
+msgstr "Figur"
+
+msgid "Pawn"
+msgstr "Bauer"
+
+msgid "Knight"
+msgstr "Springer"
+
+msgid "Bishop"
+msgstr "Läufer"
+
+msgid "Rook"
+msgstr "Turm"
+
+msgid "Queen"
+msgstr "Dame"
+
+msgid "King"
+msgstr "König"
+
+msgid "Captured piece"
+msgstr "Geschlagene Figur"
+
+msgid "Captured colour"
+msgstr "Geschlagene Farbe"
+
+msgid "Promotion"
+msgstr "Umwandlung"
+
+msgid "Capture"
+msgstr "Schlag"
+
+msgid "Check"
+msgstr "Schach"
+
+msgid "Checkmate"
+msgstr "Matt"
+
+msgid "Castling"
+msgstr "Rochade"
+
+msgid "Material change"
+msgstr "Materialänderung"
+
+msgid "Pieces"
+msgstr "Figuren"
+
+msgid "Legal move count"
+msgstr "Anzahl legaler Züge"
+
+msgid "Castling rights before"
+msgstr "Rochaderechte vorher"
+
+msgid "Castling rights after"
+msgstr "Rochaderechte nachher"
+
+msgid "Attacked pieces before"
+msgstr "Angegriffene Figuren vorher"
+
+msgid "Attacked pieces after"
+msgstr "Angegriffene Figuren nachher"
+
+msgid "Doubled pawns"
+msgstr "Doppelbauern"
+
+msgid "Isolated pawns"
+msgstr "Isolierte Bauern"
+
+msgid "Passed pawns"
+msgstr "Freibauern"
+
+msgid "Open files"
+msgstr "Offene Linien"
+
+msgid "King-zone attackers"
+msgstr "Angreifer in der Königszone"
+
+msgid "Pawn-structure change"
+msgstr "Bauernstrukturänderung"
+
+msgid "None"
+msgstr "Keine"
 
 msgid "Analysis source"
 msgstr "Analysequelle"
@@ -1786,9 +1903,6 @@ msgstr "Analysiere jeden Halbzug der Hauptvariante mit Stockfish und Kandidatenl
 
 msgid "Click a point to inspect a Ply"
 msgstr "Klicke auf einen Punkt, um einen Halbzug zu prüfen."
-
-msgid "Select a Ply to see exact facts and heuristic indicators."
-msgstr "Wähle einen Halbzug, um exakte Fakten und heuristische Indikatoren zu sehen."
 
 msgid "Supply an Actual move to assess it."
 msgstr "Gib einen tatsächlichen Zug an, um ihn zu bewerten."

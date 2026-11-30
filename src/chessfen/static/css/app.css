@@ -2713,9 +2713,93 @@ html:has(body.v2) {
 
 .v2 .analysis-assessment-facts {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
   gap: var(--space-3);
   margin: 0;
+}
+
+.v2 .analysis-assessment-facts > div {
+  min-width: 0;
+}
+
+.v2 .analysis-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.v2 .analysis-badge {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  padding: 0.15rem var(--space-2);
+  border: 1px solid var(--line-soft);
+  background: var(--paper-warm);
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  letter-spacing: 0.04em;
+  overflow-wrap: anywhere;
+}
+
+.v2 .analysis-badge-mistake,
+.v2 .analysis-badge-blunder,
+.v2 .analysis-badge-miss,
+.v2 .analysis-badge-turning-decisive {
+  border-color: var(--error-1);
+  color: var(--error-1);
+}
+
+.v2 .analysis-badge-key {
+  border-color: var(--ink-1);
+  background: var(--ink-1);
+  color: var(--paper-warm);
+}
+
+.v2 .analysis-fact-groups {
+  display: grid;
+  gap: var(--space-5);
+  min-width: 0;
+}
+
+.v2 .analysis-fact-group {
+  min-width: 0;
+}
+
+.v2 .analysis-fact-group h4 {
+  margin-bottom: var(--space-2);
+  font-size: var(--text-sm);
+  letter-spacing: 0.04em;
+}
+
+.v2 .analysis-fact-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: var(--space-3);
+  margin: 0;
+}
+
+.v2 .analysis-fact-list > div {
+  min-width: 0;
+}
+
+.v2 .analysis-fact-list dt {
+  color: var(--ink-3);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.v2 .analysis-fact-list dd {
+  margin: var(--space-1) 0 0;
+  color: var(--ink-1);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .v2 .analysis-assessment-facts dt {
@@ -2732,6 +2816,9 @@ html:has(body.v2) {
   color: var(--ink-1);
   font-family: var(--font-mono);
   font-size: var(--text-sm);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .v2 .analysis-after-fen {
@@ -3083,6 +3170,10 @@ html:has(body.v2) {
 }
 
 .v2 .game-move-list .pgn-move-button {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
   width: 100%;
   min-height: 44px;
   padding: var(--space-2) var(--space-3);
@@ -3093,6 +3184,27 @@ html:has(body.v2) {
   font-family: var(--font-mono);
   font-size: var(--text-sm);
   text-align: left;
+}
+
+.v2 .pgn-move-san {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.v2 .pgn-move-evaluation {
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+.v2 .pgn-move-badges {
+  gap: var(--space-1);
+}
+
+.v2 .game-move-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
 }
 
 .v2 .game-move-list .pgn-move-button:hover {
