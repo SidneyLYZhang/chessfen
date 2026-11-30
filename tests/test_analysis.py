@@ -1733,14 +1733,22 @@ def test_game_results_compute_n_plus_one_evaluations_and_key_plies(
 
     assert response.status_code == 200
     payload = response.json()
+    assert payload["schema_version"] == 2
+    assert payload["wdl_status"] == "estimated"
     assert len(payload["evaluations"]) == 2
     assert len(payload["plies"]) == 1
     ply = payload["plies"][0]
     assert ply["ply"] == 1
     assert ply["san"] == "e4"
-    assert ply["quality"] == "best"
-    assert ply["is_key"] is True
-    assert "only_best" in ply["key_reasons"]
+    assert "quality" not in ply
+    assessment = ply["assessment"]
+    assert assessment["move_class"] == "normal"
+    assert assessment["tags"] == ["best", "great"]
+    assert assessment["loss_pct"] == 0.9
+    assert assessment["wdl_before_S"] is None
+    assert assessment["turning_level"] == "degraded"
+    assert ply["is_key"] is False
+    assert ply["key_reasons"] == []
     assert ply["exact_facts"]["is_capture"] is False
     assert "attacked_before" in ply["exact_facts"]
     assert "attacked_after" in ply["exact_facts"]
@@ -1753,7 +1761,215 @@ def test_game_results_compute_n_plus_one_evaluations_and_key_plies(
         "open_files": 0,
     }
     assert "doubled_pawns" in ply["indicators"]
-    assert payload["key_plies"] == [1]
+    assert payload["key_plies"] == []
+    assert payload["summary"]["best"] == 1
+    assert payload["summary"]["great"] == 1
+    assert payload["summary"]["key"] == 0
+
+
+def test_game_results_emit_miss_and_key_plies_from_native_wdl(
+    client: TestClient,
+) -> None:
+    response = _analysis_post(
+        client,
+        "/tools/analysis/game/results",
+        {
+            "start_fen": _START_FEN,
+            "moves": ["d2d4", "e7e5"],
+            "positions": [
+                {
+                    "lines": [
+                        {
+                            "multipv": 1,
+                            "depth": 18,
+                            "score": {"kind": "cp", "value": 40},
+                            "wdl": {"win": 0.6, "draw": 0.3, "loss": 0.1},
+                            "pv": ["e2e4", "e7e5"],
+                        },
+                        {
+                            "multipv": 2,
+                            "depth": 18,
+                            "score": {"kind": "cp", "value": 20},
+                            "wdl": {"win": 0.55, "draw": 0.35, "loss": 0.1},
+                            "pv": ["d2d4", "d7d5"],
+                        },
+                    ]
+                },
+                {
+                    "lines": [
+                        {
+                            "multipv": 1,
+                            "depth": 18,
+                            "score": {"kind": "cp", "value": 30},
+                            "wdl": {"win": 0.5, "draw": 0.4, "loss": 0.1},
+                            "pv": ["d7d5", "g1f3"],
+                        }
+                    ]
+                },
+                {
+                    "lines": [
+                        {
+                            "multipv": 1,
+                            "depth": 18,
+                            "score": {"kind": "cp", "value": 20},
+                            "wdl": {"win": 0.4, "draw": 0.2, "loss": 0.4},
+                            "pv": ["g1f3", "g8f6"],
+                        }
+                    ]
+                },
+            ],
+        },
+    )
+
+    assert response.status_code == 200, response.json()
+    payload = response.json()
+    assert payload["wdl_status"] == "native"
+    assert payload["schema_version"] == 2
+    assert payload["key_plies"] == [1, 2]
+    first, second = payload["plies"]
+    assert first["assessment"]["move_class"] == "blunder"
+    assert "miss" not in first["assessment"]["tags"]
+    assert second["assessment"]["move_class"] == "mistake"
+    assert "miss" in second["assessment"]["tags"]
+    assert first["is_key"] is True
+    assert second["is_key"] is True
+    assert payload["summary"]["blunder"] == 1
+    assert payload["summary"]["mistake"] == 1
+    assert payload["summary"]["miss"] == 1
+    assert payload["summary"]["key"] == 2
+
+
+def test_game_results_great_requires_a_ten_point_gap(
+    client: TestClient,
+) -> None:
+    response = _analysis_post(
+        client,
+        "/tools/analysis/game/results",
+        {
+            "start_fen": _START_FEN,
+            "moves": ["e2e4"],
+            "positions": [
+                {
+                    "lines": [
+                        {
+                            "multipv": 1,
+                            "depth": 18,
+                            "score": {"kind": "cp", "value": 20},
+                            "wdl": {"win": 0.6, "draw": 0.3, "loss": 0.1},
+                            "pv": ["e2e4"],
+                        },
+                        {
+                            "multipv": 2,
+                            "depth": 18,
+                            "score": {"kind": "cp", "value": 10},
+                            "wdl": {"win": 0.5, "draw": 0.4, "loss": 0.1},
+                            "pv": ["d2d4"],
+                        },
+                    ]
+                },
+                {
+                    "lines": [
+                        {
+                            "multipv": 1,
+                            "depth": 18,
+                            "score": {"kind": "cp", "value": 20},
+                            "wdl": {"win": 0.1, "draw": 0.3, "loss": 0.6},
+                            "pv": ["e7e5"],
+                        }
+                    ]
+                },
+            ],
+        },
+    )
+
+    assert response.status_code == 200, response.json()
+    assessment = response.json()["plies"][0]["assessment"]
+    assert assessment["tags"] == ["best", "great"]
+    assert assessment["second_best_loss_pct"] == 10.0
+    assert assessment["is_key"] is False
+
+
+def test_game_results_key_ply_can_come_from_turning_point_only(
+    client: TestClient,
+) -> None:
+    response = _analysis_post(
+        client,
+        "/tools/analysis/game/results",
+        {
+            "start_fen": _START_FEN,
+            "moves": ["d2d4"],
+            "positions": [
+                {
+                    "lines": [
+                        {
+                            "multipv": 1,
+                            "depth": 18,
+                            "score": {"kind": "cp", "value": 0},
+                            "wdl": {"win": 0.6, "draw": 0.35, "loss": 0.05},
+                            "pv": ["e2e4"],
+                        }
+                    ]
+                },
+                {
+                    "lines": [
+                        {
+                            "multipv": 1,
+                            "depth": 18,
+                            "score": {"kind": "cp", "value": -30},
+                            "wdl": {"win": 0.125, "draw": 0.35, "loss": 0.525},
+                            "pv": ["e7e5"],
+                        }
+                    ]
+                },
+            ],
+        },
+    )
+
+    assert response.status_code == 200, response.json()
+    assessment = response.json()["plies"][0]["assessment"]
+    assert assessment["move_class"] == "inaccuracy"
+    assert assessment["turning_level"] == "light"
+    assert assessment["is_key"] is True
+    assert assessment["key_reasons"] == ["turning_point"]
+
+
+def test_game_results_reject_mixed_wdl_sources(
+    client: TestClient,
+) -> None:
+    response = _analysis_post(
+        client,
+        "/tools/analysis/game/results",
+        {
+            "start_fen": _START_FEN,
+            "moves": ["e2e4"],
+            "positions": [
+                {
+                    "lines": [
+                        {
+                            "multipv": 1,
+                            "depth": 18,
+                            "score": {"kind": "cp", "value": 20},
+                            "wdl": {"win": 0.5, "draw": 0.4, "loss": 0.1},
+                            "pv": ["e2e4"],
+                        }
+                    ]
+                },
+                {
+                    "lines": [
+                        {
+                            "multipv": 1,
+                            "depth": 18,
+                            "score": {"kind": "cp", "value": 20},
+                            "pv": ["e7e5"],
+                        }
+                    ]
+                },
+            ],
+        },
+    )
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "wdl_source_mismatch"
 
 
 def test_game_analysis_page_rejects_more_than_400_plies(

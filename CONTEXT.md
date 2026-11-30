@@ -99,7 +99,7 @@ The Visitor-selected number of Candidate Lines rendered in the Analysis workspac
 _Avoid_: "engine strength", "MultiPV"
 
 **Key Ply**:
-A Ply that is either a Mistake, a Blunder, or a Light, Significant, or Decisive Turning Point. Key Ply is a navigation and Explanation selection concept, not an additional Move Assessment class.
+A Ply that is either a Mistake, a Blunder, a Light, Significant, or Decisive Turning Point, or an estimated-WDL Ply with a possible decisive change. Key Ply is a navigation and Explanation selection concept, not an additional Move Assessment class.
 _Avoid_: "interesting move" without selection criteria, treating every Key Ply as a Turning Point
 
 **Turning Point**:

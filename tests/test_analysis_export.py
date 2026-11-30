@@ -56,19 +56,21 @@ def test_game_export_preserves_source_and_attaches_annotations() -> None:
         [
             PlyAnnotation(
                 ply=1,
-                quality="best",
+                move_class="normal",
                 score_kind="cp",
                 score_value=20,
+                tags=("best",),
                 cpl=0,
                 mate_loss=False,
                 explanation=_EXPLANATION,
             ),
             PlyAnnotation(
                 ply=2,
-                quality="inaccuracy",
+                move_class="inaccuracy",
                 score_kind="cp",
                 score_value=-80,
                 cpl=180,
+                loss_pct=6.5,
                 mate_loss=False,
             ),
         ],
@@ -84,17 +86,18 @@ def test_game_export_preserves_source_and_attaches_annotations() -> None:
     assert first.san() == "e4"
     assert "Original first move" in (first.comment or "")
     assert "[%eval 0.20]" in (first.comment or "")
-    assert "Quality: Best." in (first.comment or "")
+    assert "Move class: Normal." in (first.comment or "")
+    assert "Tags: Best." in (first.comment or "")
     assert "Central pressure." in (first.comment or "")
-    assert 1 in first.nags
+    assert first.nags == set()
     second = first.next()
     assert second is not None
     assert second.san() == "e5"
     assert "[%eval -0.80]" in (second.comment or "")
     assert "[%cpl 180]" in (second.comment or "")
-    assert "Quality: Inaccuracy." in (second.comment or "")
-    assert 1 in second.nags
-    assert 6 in second.nags
+    assert "Win-rate loss: 6.5%." in (second.comment or "")
+    assert "Move class: Inaccuracy." in (second.comment or "")
+    assert second.nags == {1, 6}
     assert list(game.mainline_moves())[:3] == [
         chess.Move.from_uci("e2e4"),
         chess.Move.from_uci("e7e5"),
@@ -105,17 +108,17 @@ def test_game_export_preserves_source_and_attaches_annotations() -> None:
     assert "Original knight" in (third.comment or "")
 
 
-def test_game_export_uses_standard_nags_for_each_quality() -> None:
+def test_game_export_uses_standard_nags_for_each_move_class() -> None:
     content = annotated_game_pgn(
         _PGN,
         0,
         [
-            PlyAnnotation(1, "best", "cp", 20, 0, False),
-            PlyAnnotation(2, "inaccuracy", "cp", -80, 180, False),
-            PlyAnnotation(3, "mistake", "cp", -200, 280, False),
-            PlyAnnotation(4, "blunder", "cp", -500, 600, False),
-            PlyAnnotation(5, "good", "cp", 0, 50, False),
-            PlyAnnotation(6, "forced", "cp", 0, 0, False),
+            PlyAnnotation(1, "normal", "cp", 20),
+            PlyAnnotation(2, "inaccuracy", "cp", -80),
+            PlyAnnotation(3, "mistake", "cp", -200),
+            PlyAnnotation(4, "blunder", "cp", -500),
+            PlyAnnotation(5, "normal", "cp", 0),
+            PlyAnnotation(6, "normal", "cp", 0),
         ],
         include_explanations=False,
     )
@@ -123,7 +126,7 @@ def test_game_export_uses_standard_nags_for_each_quality() -> None:
     node = game.next()
     assert node is not None
     expected = [
-        {1},
+        set(),
         {1, 6},
         {2},
         {4},
@@ -146,7 +149,7 @@ def test_game_export_selects_one_game_and_can_omit_explanations() -> None:
         [
             PlyAnnotation(
                 ply=1,
-                quality="good",
+                move_class="normal",
                 score_kind="cp",
                 score_value=10,
                 cpl=20,
@@ -160,7 +163,7 @@ def test_game_export_selects_one_game_and_can_omit_explanations() -> None:
     assert game.headers["Event"] == "Second"
     assert game.headers["White"] == "Carol"
     assert "Central pressure." not in content
-    assert "Quality: Good." in content
+    assert "Move class: Normal." in content
     assert "Alice" not in content
 
 
@@ -172,7 +175,7 @@ def test_game_export_rejects_invalid_ply_and_comment_braces() -> None:
             [
                 PlyAnnotation(
                     ply=99,
-                    quality="best",
+                    move_class="normal",
                     score_kind="cp",
                     score_value=0,
                     cpl=0,
@@ -187,7 +190,7 @@ def test_game_export_rejects_invalid_ply_and_comment_braces() -> None:
         [
             PlyAnnotation(
                 ply=1,
-                quality="best",
+                move_class="normal",
                 score_kind="cp",
                 score_value=0,
                 cpl=0,
@@ -266,10 +269,13 @@ def test_export_routes_require_origin_and_forbid_extra_fields(
         "annotations": [
             {
                 "ply": 1,
-                "quality": "best",
+                "move_class": "normal",
+                "tags": ["best"],
                 "score_kind": "cp",
                 "score_value": 20,
                 "cpl": 0,
+                "loss_pct": 0.0,
+                "turning_level": "non_turning",
                 "mate_loss": False,
             }
         ],
@@ -284,7 +290,8 @@ def test_export_routes_require_origin_and_forbid_extra_fields(
     )
     assert response.status_code == 200
     content = response.json()["content"]
-    assert "Quality: Best." in content
+    assert "Move class: Normal." in content
+    assert "Tags: Best." in content
     secret = {**payload, "api_key": "sk-secret"}
     rejected = client.post(
         "/tools/analysis/export/game/pgn",

@@ -1363,8 +1363,8 @@ msgstr "Eingabe-PGN"
 msgid "Input Full FEN"
 msgstr "Vollständige FEN-Eingabe"
 
-msgid "Move quality summary"
-msgstr "Zusammenfassung der Zugqualität"
+msgid "Move assessment summary"
+msgstr "Zusammenfassung der Zugbewertung"
 
 msgid "Mainline evaluation"
 msgstr "Bewertung der Hauptvariante"
@@ -1762,6 +1762,9 @@ msgstr "Eingeschränkt"
 
 msgid "Great"
 msgstr "Stark"
+
+msgid "Miss"
+msgstr "Verpasst"
 
 msgid "Stockfish returned mixed WDL evidence. Restart the analysis in estimated mode."
 msgstr "Stockfish lieferte gemischte WDL-Evidenz. Starte die Analyse im Schätzmodus neu."

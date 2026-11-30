@@ -1363,8 +1363,8 @@ msgstr "输入 PGN"
 msgid "Input Full FEN"
 msgstr "输入完整 FEN"
 
-msgid "Move quality summary"
-msgstr "着法质量汇总"
+msgid "Move assessment summary"
+msgstr "着法评价汇总"
 
 msgid "Mainline evaluation"
 msgstr "主线评估"
@@ -1762,6 +1762,9 @@ msgstr "降级判断"
 
 msgid "Great"
 msgstr "佳着"
+
+msgid "Miss"
+msgstr "错失"
 
 msgid "Stockfish returned mixed WDL evidence. Restart the analysis in estimated mode."
 msgstr "Stockfish 返回了混合的 WDL 证据。请在估算模式下重新分析。"

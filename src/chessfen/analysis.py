@@ -35,7 +35,7 @@ TurningLevel: TypeAlias = Literal[
     "decisive",
     "degraded",
 ]
-AnalysisTag: TypeAlias = Literal["best", "great"]
+AnalysisTag: TypeAlias = Literal["best", "great", "miss"]
 
 _MATE_SCORE = 100_000
 _MATE_CPL = 1000
@@ -740,10 +740,11 @@ def _native_turning_point(
     wdl_after: WDL,
     terminal: TerminalResult | None,
 ) -> tuple[float, TurningLevel, bool]:
-    score = (
+    score = round(
         abs(wdl_after.win - wdl_before.win)
         + abs(wdl_after.draw - wdl_before.draw)
-        + abs(wdl_after.loss - wdl_before.loss)
+        + abs(wdl_after.loss - wdl_before.loss),
+        3,
     )
     if _mate_state_changed(before, after, terminal):
         return score, "decisive", True
@@ -769,6 +770,8 @@ def assess_position_v2(
     actual_value: str,
     before_candidates: list[CandidateInput],
     after_candidates: list[CandidateInput],
+    *,
+    previous_opponent_quality: str | None = None,
 ) -> tuple[tuple[CandidateLine, ...], MoveAssessmentV2]:
     before_lines, legacy = assess_position(
         fen, actual_value, before_candidates, after_candidates
@@ -829,6 +832,12 @@ def assess_position_v2(
         )
         if is_best and second_best_loss >= 10.0:
             tags.append("great")
+
+    if (
+        previous_opponent_quality in {"mistake", "blunder"}
+        and loss_pct >= 10.0
+    ):
+        tags.append("miss")
 
     if source == "native":
         if after_lines:

@@ -6,21 +6,24 @@ from dataclasses import asdict, dataclass, field
 import chess
 
 from chessfen.analysis import (
+    ANALYSIS_DEPTH,
+    ANALYSIS_MULTIPV,
+    ANALYSIS_RULES_VERSION,
+    ANALYSIS_SCHEMA_VERSION,
+    AnalysisInputError,
     CandidateInput,
-    CandidateLine,
     Evaluation,
-    MoveAssessment,
+    MoveAssessmentV2,
+    WDLStatus,
     assess_actual_move,
-    assess_position,
+    assess_position_v2,
     candidate_lines,
-    evaluation_gap,
-    evaluation_transition,
+    line_wdl_status,
     parse_analysis_fen,
     terminal_result,
 )
 
 MAX_GAME_PLIES = 400
-_KEY_QUALITIES = {"excellent", "inaccuracy", "mistake", "blunder"}
 
 
 @dataclass(frozen=True)
@@ -59,10 +62,7 @@ class GamePly:
     san: str
     before_fen: str
     after_fen: str
-    quality: str
-    cpl: int | None
-    mate_loss: bool
-    is_forced: bool
+    assessment: MoveAssessmentV2
     is_key: bool
     key_reasons: tuple[str, ...]
     evaluation_before: Evaluation
@@ -73,6 +73,11 @@ class GamePly:
 
 @dataclass(frozen=True)
 class GameAnalysis:
+    schema_version: int
+    rules_version: str
+    wdl_status: WDLStatus
+    depth: int
+    engine_multipv: int
     start_fen: str
     evaluations: tuple[Evaluation, ...]
     plies: tuple[GamePly, ...]
@@ -149,36 +154,17 @@ def position_indicators(board: chess.Board) -> PositionIndicators:
     )
 
 
-def _key_reasons(
-    assessment: MoveAssessment,
-    before_lines: tuple[CandidateLine, ...],
-    root: chess.Board,
-) -> tuple[str, ...]:
-    reasons: list[str] = []
-    if assessment.quality in _KEY_QUALITIES:
-        reasons.append("quality")
-    if (
-        assessment.quality in {"best", "good"}
-        and len(before_lines) > 1
-    ):
-        gap = evaluation_gap(
-            before_lines[0].evaluation,
-            before_lines[1].evaluation,
-            root.turn == chess.WHITE,
-        )
-        if gap >= 150:
-            reasons.append("only_best")
-    swing, mate_changed = evaluation_transition(
-        assessment.best_evaluation, assessment.actual_evaluation or assessment.best_evaluation
-    )
-    if swing >= 150:
-        reasons.append("evaluation_swing")
-    if mate_changed or (
-        assessment.terminal is not None
-        and assessment.terminal.kind == "checkmate"
-    ):
-        reasons.append("mate_change")
-    return tuple(dict.fromkeys(reasons))
+def _summary_counts() -> dict[str, int]:
+    return {
+        "normal": 0,
+        "inaccuracy": 0,
+        "mistake": 0,
+        "blunder": 0,
+        "best": 0,
+        "great": 0,
+        "miss": 0,
+        "key": 0,
+    }
 
 
 def analyze_game(
@@ -194,19 +180,24 @@ def analyze_game(
     evaluations: list[Evaluation] = []
     plies: list[GamePly] = []
     board = root.copy(stack=False)
-    quality_counts = {
-        "best": 0,
-        "excellent": 0,
-        "good": 0,
-        "inaccuracy": 0,
-        "mistake": 0,
-        "blunder": 0,
-        "forced": 0,
-    }
+    summary = _summary_counts()
+    wdl_statuses: set[WDLStatus] = set()
+    max_multipv = ANALYSIS_MULTIPV
 
     for index, uci in enumerate(ucis):
-        before_lines, assessment = assess_position(
-            board.fen(), uci, positions[index], positions[index + 1]
+        previous_quality = (
+            plies[-1].assessment.move_class if plies else None
+        )
+        before_lines, assessment = assess_position_v2(
+            board.fen(),
+            uci,
+            positions[index],
+            positions[index + 1],
+            previous_opponent_quality=previous_quality,
+        )
+        wdl_statuses.add(assessment.metadata.wdl_status)
+        max_multipv = max(
+            max_multipv, assessment.metadata.multipv
         )
         evaluations.append(before_lines[0].evaluation)
         exact = assess_actual_move(board, uci)
@@ -253,7 +244,6 @@ def analyze_game(
                 - before_indicators.open_files,
             ),
         )
-        reasons = _key_reasons(assessment, before_lines, board)
         plies.append(
             GamePly(
                 ply=index + 1,
@@ -263,12 +253,9 @@ def analyze_game(
                 san=exact.san,
                 before_fen=exact.before_fen,
                 after_fen=exact.after_fen,
-                quality=assessment.quality,
-                cpl=assessment.cpl,
-                mate_loss=assessment.mate_loss,
-                is_forced=assessment.is_forced,
-                is_key=bool(reasons),
-                key_reasons=reasons,
+                assessment=assessment,
+                is_key=assessment.is_key,
+                key_reasons=assessment.key_reasons,
                 evaluation_before=assessment.best_evaluation,
                 evaluation_after=(
                     assessment.actual_evaluation
@@ -278,13 +265,33 @@ def analyze_game(
                 indicators=indicators,
             )
         )
-        quality_counts[assessment.quality] += 1
+        summary[assessment.move_class] += 1
+        for tag in assessment.tags:
+            summary[tag] += 1
+        if assessment.is_key:
+            summary["key"] += 1
         board.push(chess.Move.from_uci(uci))
 
+    if len(wdl_statuses) > 1:
+        raise AnalysisInputError("wdl_source_mismatch")
+    wdl_status: WDLStatus = (
+        next(iter(wdl_statuses)) if wdl_statuses else "estimated"
+    )
+
     try:
-        evaluations.append(
-            _evaluation_for_position(board.fen(), positions[-1])
+        final_lines = candidate_lines(
+            board.fen(), positions[-1]
         )
+        if not final_lines:
+            raise ValueError("invalid_game_results")
+        final_status = line_wdl_status(final_lines)
+        if wdl_statuses and final_status != wdl_status:
+            raise AnalysisInputError("wdl_source_mismatch")
+        if not wdl_statuses:
+            wdl_status = final_status
+        evaluations.append(final_lines[0].evaluation)
+    except AnalysisInputError:
+        raise
     except ValueError:
         if plies and terminal_result(board) is not None:
             evaluations.append(plies[-1].evaluation_after)
@@ -292,18 +299,14 @@ def analyze_game(
             raise
     key_plies = tuple(ply.ply for ply in plies if ply.is_key)
     return GameAnalysis(
+        schema_version=ANALYSIS_SCHEMA_VERSION,
+        rules_version=ANALYSIS_RULES_VERSION,
+        wdl_status=wdl_status,
+        depth=ANALYSIS_DEPTH,
+        engine_multipv=max_multipv,
         start_fen=start_fen,
         evaluations=tuple(evaluations),
         plies=tuple(plies),
         key_plies=key_plies,
-        summary=quality_counts,
+        summary=summary,
     )
-
-
-def _evaluation_for_position(
-    fen: str, candidates: list[CandidateInput]
-) -> Evaluation:
-    lines = candidate_lines(fen, candidates)
-    if not lines:
-        raise ValueError("invalid_game_results")
-    return lines[0].evaluation

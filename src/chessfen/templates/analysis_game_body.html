@@ -39,6 +39,8 @@
     <div
       data-game-root
       data-game='{{ game_data|tojson }}'
+      data-schema-version="{{ schema_version }}"
+      data-rules-version="{{ rules_version }}"
       data-results-endpoint="/tools/analysis/game/results"
       data-lines-endpoint="/tools/analysis/lines"
       data-position-endpoint="/tools/analysis/position"
@@ -52,13 +54,21 @@
       data-runtime-mixed="{% trans %}mixed runtime{% endtrans %}"
       data-runtime-fallback-message="{% trans %}Multithreaded Stockfish was unavailable; using single-threaded Stockfish.{% endtrans %}"
       data-runtime-mixed-message="{% trans %}Multithreaded Stockfish failed mid-run; completed Positions were kept and analysis continued single-threaded.{% endtrans %}"
-      data-quality-best="{% trans %}Best{% endtrans %}"
-      data-quality-excellent="{% trans %}Excellent{% endtrans %}"
-      data-quality-good="{% trans %}Good{% endtrans %}"
-      data-quality-inaccuracy="{% trans %}Inaccuracy{% endtrans %}"
-      data-quality-mistake="{% trans %}Mistake{% endtrans %}"
-      data-quality-blunder="{% trans %}Blunder{% endtrans %}"
-      data-quality-forced="{% trans %}Forced{% endtrans %}"
+      data-move-class-inaccuracy="{% trans %}Inaccuracy{% endtrans %}"
+      data-move-class-mistake="{% trans %}Mistake{% endtrans %}"
+      data-move-class-blunder="{% trans %}Blunder{% endtrans %}"
+      data-label-normal-class="{% trans %}Normal{% endtrans %}"
+      data-tag-best="{% trans %}Best{% endtrans %}"
+      data-tag-great="{% trans %}Great{% endtrans %}"
+      data-tag-miss="{% trans %}Miss{% endtrans %}"
+      data-turning-non-turning="{% trans %}Non-turning{% endtrans %}"
+      data-turning-light="{% trans %}Light{% endtrans %}"
+      data-turning-significant="{% trans %}Significant{% endtrans %}"
+      data-turning-decisive="{% trans %}Decisive{% endtrans %}"
+      data-turning-degraded="{% trans %}Degraded{% endtrans %}"
+      data-label-native-wdl="{% trans %}Native WDL evidence{% endtrans %}"
+      data-label-estimated-wdl="{% trans %}Estimated WDL evidence{% endtrans %}"
+      data-label-possible-decisive="{% trans %}Possible decisive change{% endtrans %}"
       data-label-key="{% trans %}Key Ply{% endtrans %}"
       data-mate-white="{% trans %}White has a forced mate.{% endtrans %}"
       data-mate-black="{% trans %}Black has a forced mate.{% endtrans %}"
@@ -69,6 +79,7 @@
       data-status-ready="{% trans %}Ready to analyze.{% endtrans %}"
       data-error-generic="{% trans %}Game analysis could not be completed.{% endtrans %}"
       data-error-board="{% trans %}Board unavailable.{% endtrans %}"
+      data-error-wdl-source-mismatch="{% trans %}Stockfish returned mixed WDL evidence. Restart the analysis in estimated mode.{% endtrans %}"
       data-label-graph="{% trans %}Evaluation graph{% endtrans %}"
     >
       <div class="form-actions">
@@ -110,8 +121,10 @@
       <div class="result-board analysis-board"><img data-game-board alt="{% trans %}Analyzed Position{% endtrans %}" width="560" height="560"></div>
       <dl class="result-meta analysis-summary">
         <div><dt>{% trans %}Evaluation{% endtrans %}</dt><dd data-game-evaluation></dd></div>
-        <div><dt>{% trans %}Move quality{% endtrans %}</dt><dd data-game-quality></dd></div>
+        <div><dt>{% trans %}Move assessment{% endtrans %}</dt><dd data-game-quality></dd></div>
       </dl>
+      <p class="analysis-evidence" data-game-evidence hidden aria-live="polite"></p>
+      <p class="field-hint" data-game-provenance hidden></p>
       <div class="analysis-graph-block">
         <div class="analysis-graph-heading"><span>{% trans %}Evaluation graph{% endtrans %}</span><span>{% trans %}Click a point to inspect a Ply{% endtrans %}</span></div>
         <div class="analysis-eval-graph" data-game-graph></div>

@@ -84,6 +84,19 @@ export function buildGameMarkdown({
 }) {
   const sideLabel = (side) =>
     side === "white" ? provenance.white : provenance.black;
+  const plyLabel = (ply) => {
+    const assessment = ply.assessment;
+    return (
+      [
+        qualityLabels[assessment.move_class],
+        ...(assessment.tags || []).map(
+          (tag) => qualityLabels[tag] || tag
+        ),
+      ]
+        .filter(Boolean)
+        .join(" · ") || "—"
+    );
+  };
   const qualityCounts = Object.entries(analysis.summary || {})
     .filter(([, count]) => count > 0)
     .map(([quality, count]) => `${qualityLabels[quality] || quality}: ${count}`)
@@ -124,10 +137,10 @@ export function buildGameMarkdown({
   for (const ply of analysis.plies || []) {
     lines.push(
       `| ${ply.number} | ${sideLabel(ply.side)} | ${tableCell(ply.san)} | ` +
-        `${qualityLabels[ply.quality] || ply.quality} | ` +
+        `${plyLabel(ply)} | ` +
         `${ply.evaluation_before?.text || ""} | ` +
         `${ply.evaluation_after?.text || ""} | ` +
-        `${ply.cpl ?? "—"} |`
+        `${ply.assessment.cpl ?? "—"} |`
     );
   }
   lines.push("");
@@ -140,7 +153,7 @@ export function buildGameMarkdown({
       wroteExplanation = true;
       lines.push(
         `### ${ply.number}${ply.side === "white" ? "." : "..."} ${ply.san} — ` +
-          `${qualityLabels[ply.quality] || ply.quality}`,
+          `${plyLabel(ply)}`,
         "",
         ...explanationBlock(stored.explanation, text),
       );

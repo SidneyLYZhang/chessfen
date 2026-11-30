@@ -12,10 +12,12 @@ from chessfen.analysis import (
     ANALYSIS_RULES_VERSION,
     ANALYSIS_SCHEMA_VERSION,
     AnalysisInputError,
+    AnalysisTag,
     CandidateInput,
     CandidateLine,
-    MoveQuality,
+    MoveClass,
     ScoreKind,
+    TurningLevel,
     WDL,
     analyze_position,
     assess_position_v2,
@@ -118,10 +120,13 @@ class PlyAnnotationRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     ply: int = Field(ge=1, le=MAX_GAME_PLIES)
-    quality: MoveQuality
+    move_class: MoveClass
+    tags: list[AnalysisTag] = Field(default_factory=list, max_length=4)
     score_kind: ScoreKind
     score_value: int = Field(ge=-100_000, le=100_000)
     cpl: int | None = Field(default=None, ge=0)
+    loss_pct: float | None = Field(default=None, ge=0, le=100)
+    turning_level: TurningLevel | None = None
     mate_loss: bool = False
     explanation: ExportExplanationRequest | None = None
 
@@ -502,7 +507,9 @@ def analysis_game_results(
         analysis = analyze_game(
             payload.start_fen, payload.moves, positions
         )
-    except (AnalysisInputError, ValueError, chess.IllegalMoveError):
+    except AnalysisInputError as exc:
+        return analysis_error(exc.code)
+    except (ValueError, chess.IllegalMoveError):
         return analysis_error("invalid_game_results")
     return _json_response(asdict(analysis))
 
@@ -516,10 +523,13 @@ def analysis_export_game_pgn(
     annotations = [
         PlyAnnotation(
             ply=item.ply,
-            quality=item.quality,
+            move_class=item.move_class,
+            tags=tuple(item.tags),
             score_kind=item.score_kind,
             score_value=item.score_value,
             cpl=item.cpl,
+            loss_pct=item.loss_pct,
+            turning_level=item.turning_level,
             mate_loss=item.mate_loss,
             explanation=(
                 ExportExplanation(

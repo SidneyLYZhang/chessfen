@@ -6,18 +6,16 @@ import chess
 import chess.pgn
 
 from chessfen.analysis import (
-    MoveQuality,
+    AnalysisTag,
+    MoveClass,
     ScoreKind,
+    TurningLevel,
     parse_analysis_fen,
 )
 from chessfen.errors import CodedError
 from chessfen.pgn import load_games, select_game
 
-_QUALITY_NAGS: dict[str, int] = {
-    # Standard NAG classes; the distinct canonical Move quality remains in the
-    # move comment so Best, Excellent, and Good are not conflated for readers.
-    "best": 1,
-    "excellent": 1,
+_MOVE_CLASS_NAGS: dict[str, int] = {
     "inaccuracy": 6,
     "mistake": 2,
     "blunder": 4,
@@ -39,11 +37,14 @@ class ExportExplanation:
 @dataclass(frozen=True)
 class PlyAnnotation:
     ply: int
-    quality: MoveQuality
+    move_class: MoveClass
     score_kind: ScoreKind
     score_value: int
-    cpl: int | None
-    mate_loss: bool
+    tags: tuple[AnalysisTag, ...] = ()
+    cpl: int | None = None
+    loss_pct: float | None = None
+    turning_level: TurningLevel | None = None
+    mate_loss: bool = False
     explanation: ExportExplanation | None = None
 
 
@@ -75,7 +76,19 @@ def _annotation_comment(
     ]
     if annotation.cpl is not None:
         parts.append(f"[%cpl {annotation.cpl}]")
-    parts.append(f"Quality: {annotation.quality.capitalize()}.")
+    if annotation.loss_pct is not None:
+        parts.append(f"Win-rate loss: {annotation.loss_pct:.1f}%.")
+    parts.append(f"Move class: {annotation.move_class.capitalize()}.")
+    if annotation.tags:
+        parts.append(
+            "Tags: "
+            + ", ".join(tag.capitalize() for tag in annotation.tags)
+            + "."
+        )
+    if annotation.turning_level and annotation.turning_level != "non_turning":
+        parts.append(
+            f"Turning Point: {annotation.turning_level.capitalize()}."
+        )
     if annotation.mate_loss:
         parts.append("Mate lost.")
     explanation = annotation.explanation
@@ -119,7 +132,7 @@ def annotated_game_pgn(
         target.comment = " ".join(
             part for part in [target.comment, generated] if part
         )
-        nag = _QUALITY_NAGS.get(annotation.quality)
+        nag = _MOVE_CLASS_NAGS.get(annotation.move_class)
         if nag is not None:
             target.nags.add(nag)
     return str(game) + "\n"

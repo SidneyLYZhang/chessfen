@@ -32,6 +32,8 @@ const SEARCH_DEPTH = 18;
 
 function initializeGameAnalysis() {
   const root = document.querySelector("[data-game-root]");
+  const SCHEMA_VERSION = Number(root.dataset.schemaVersion || 2);
+  const RULES_VERSION = root.dataset.rulesVersion || "";
   if (!root) {
     return;
   }
@@ -66,14 +68,74 @@ function initializeGameAnalysis() {
   const total = game.positions.length;
   const completed = new Array(total).fill(null);
   const qualityLabels = {
-    best: root.dataset.qualityBest,
-    excellent: root.dataset.qualityExcellent,
-    good: root.dataset.qualityGood,
-    inaccuracy: root.dataset.qualityInaccuracy,
-    mistake: root.dataset.qualityMistake,
-    blunder: root.dataset.qualityBlunder,
-    forced: root.dataset.qualityForced,
+    normal: "",
+    inaccuracy: root.dataset.moveClassInaccuracy,
+    mistake: root.dataset.moveClassMistake,
+    blunder: root.dataset.moveClassBlunder,
   };
+  const tagLabels = {
+    best: root.dataset.tagBest,
+    great: root.dataset.tagGreat,
+    miss: root.dataset.tagMiss,
+  };
+  const turningLabels = {
+    non_turning: root.dataset.turningNonTurning,
+    light: root.dataset.turningLight,
+    significant: root.dataset.turningSignificant,
+    decisive: root.dataset.turningDecisive,
+    degraded: root.dataset.turningDegraded,
+  };
+  const evidenceLabels = {
+    native: root.dataset.labelNativeWdl,
+    estimated: root.dataset.labelEstimatedWdl,
+  };
+  const evidenceElement = document.querySelector("[data-game-evidence]");
+  const provenanceElement = document.querySelector(
+    "[data-game-provenance]"
+  );
+
+  function assessmentTags(assessment) {
+    return (assessment.tags || [])
+      .map((tag) => tagLabels[tag] || tag)
+      .filter(Boolean);
+  }
+
+  function assessmentLabel(assessment) {
+    return [
+      qualityLabels[assessment.move_class] || "",
+      ...assessmentTags(assessment),
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  }
+
+  function turningSummary(assessment) {
+    if (!assessment.turning_level || assessment.turning_level === "non_turning") {
+      return "";
+    }
+    const label = turningLabels[assessment.turning_level] ||
+      assessment.turning_level;
+    return assessment.possible_decisive_turn &&
+      assessment.turning_level === "degraded"
+      ? `${label} · ${labels.possibleDecisive}`
+      : label;
+  }
+
+  function setGameEvidence(status, multipv = 3) {
+    const label = evidenceLabels[status] || "";
+    if (evidenceElement) {
+      evidenceElement.textContent = label;
+      evidenceElement.hidden = !label;
+    }
+    if (provenanceElement) {
+      provenanceElement.textContent = label
+        ? `${root.dataset.engineVersion || "Stockfish 19"} · ` +
+          `${analysisSettings.resource} · ${engineRuntime} · ` +
+          `depth ${SEARCH_DEPTH} · MultiPV ${Math.max(3, multipv)}`
+        : "";
+      provenanceElement.hidden = !label;
+    }
+  }
   let analysis = null;
   let runToken = 0;
   let cancelled = false;
@@ -88,6 +150,7 @@ function initializeGameAnalysis() {
   let selectRequest = 0;
   let lastRunInput = null;
   let stale = false;
+  let estimatedWdlLocked = false;
   const normalizedLines = new Map();
   let explanationBusy = false;
   const llmText = readMessages("llm-message");
@@ -114,8 +177,10 @@ function initializeGameAnalysis() {
     ready: root.dataset.statusReady,
     generic: root.dataset.errorGeneric,
     board: root.dataset.errorBoard,
+    wdlSourceMismatch: root.dataset.errorWdlSourceMismatch,
     graph: root.dataset.labelGraph,
     key: root.dataset.labelKey,
+    possibleDecisive: root.dataset.labelPossibleDecisive,
     mateWhite: root.dataset.mateWhite,
     mateBlack: root.dataset.mateBlack,
   };
@@ -295,6 +360,7 @@ function initializeGameAnalysis() {
           runtimeFellBack,
         ),
         completed,
+        wdlFallback: estimatedWdlLocked,
       },
       presentation: {
         language: document.documentElement.lang,
@@ -493,7 +559,7 @@ function initializeGameAnalysis() {
     }
     if (ply > 0) {
       const data = analysis.plies[ply - 1];
-      quality.textContent = qualityLabels[data.quality] || data.quality;
+      quality.textContent = assessmentLabel(data.assessment);
       exactElement.textContent = JSON.stringify(data.exact_facts);
       indicatorsElement.textContent = JSON.stringify(data.indicators);
       const normalized = await postJson(root.dataset.linesEndpoint, {
@@ -629,11 +695,15 @@ function initializeGameAnalysis() {
       button.type = "button";
       button.className = "pgn-move-button";
       button.dataset.ply = String(ply.ply);
+      const labelsForMove = [
+        assessmentLabel(ply.assessment),
+        turningSummary(ply.assessment),
+        ply.evaluation_after.text,
+        ply.is_key ? labels.key : "",
+      ].filter(Boolean);
       button.textContent =
         `${ply.number}${ply.side === "white" ? "." : "..."} ${ply.san} ` +
-        `[${(qualityLabels[ply.quality] || ply.quality)} · ` +
-        `${ply.evaluation_after.text}` +
-        `${ply.is_key ? ` · ${labels.key}` : ""}]`;
+        `[${labelsForMove.join(" · ")}]`;
       moveList.append(button);
     }
   }
@@ -675,11 +745,14 @@ function initializeGameAnalysis() {
         includeExplanations ? explanations[ply.ply]?.explanation || null : null;
       return {
         ply: ply.ply,
-        quality: ply.quality,
+        move_class: ply.assessment.move_class,
+        tags: ply.assessment.tags,
         score_kind: ply.evaluation_after.kind,
         score_value: ply.evaluation_after.value,
-        cpl: ply.cpl,
-        mate_loss: ply.mate_loss,
+        cpl: ply.assessment.cpl,
+        loss_pct: ply.assessment.loss_pct,
+        turning_level: ply.assessment.turning_level,
+        mate_loss: ply.assessment.mate_loss,
         explanation,
       };
     });
@@ -724,7 +797,12 @@ function initializeGameAnalysis() {
     }));
     const markdown = buildGameMarkdown({
       text: exportText,
-      qualityLabels,
+      qualityLabels: {
+        ...qualityLabels,
+        normal: root.dataset.labelNormalClass,
+        ...tagLabels,
+        key: labels.key,
+      },
       game,
       inputPgn,
       analysis,
@@ -798,9 +876,14 @@ function initializeGameAnalysis() {
       targets.push({
         ply: ply.ply,
         move: `${ply.number}${ply.side === "white" ? "." : "..."} ${ply.san}`,
-        quality: ply.quality,
-        cpl: ply.cpl,
-        mate_loss: ply.mate_loss,
+        move_class: ply.assessment.move_class,
+        tags: ply.assessment.tags,
+        loss_pct: ply.assessment.loss_pct,
+        cpl: ply.assessment.cpl,
+        mate_loss: ply.assessment.mate_loss,
+        turning_level: ply.assessment.turning_level,
+        possible_decisive_turn:
+          ply.assessment.possible_decisive_turn,
         key_reasons: ply.key_reasons,
         exact_facts: ply.exact_facts,
         indicators: ply.indicators,
@@ -809,7 +892,11 @@ function initializeGameAnalysis() {
         candidate_lines: candidateLines || [],
         neighbors: current.plies
           .filter((item) => Math.abs(item.ply - ply.ply) === 1)
-          .map((item) => ({ ply: item.ply, san: item.san, quality: item.quality })),
+          .map((item) => ({
+            ply: item.ply,
+            san: item.san,
+            move_class: item.assessment.move_class,
+          })),
       });
     }
     return targets;
@@ -817,11 +904,13 @@ function initializeGameAnalysis() {
 
   function compactGame() {
     return analysis.plies
-      .map(
-        (ply) =>
+      .map((ply) => {
+        const label = assessmentLabel(ply.assessment);
+        return (
           `${ply.number}${ply.side === "white" ? "." : "..."} ${ply.san}` +
-          ` (${ply.quality}${ply.is_key ? ", key" : ""})`
-      )
+          ` (${label || "normal"}${ply.is_key ? ", key" : ""})`
+        );
+      })
       .join(" ");
   }
 
@@ -987,23 +1076,54 @@ function initializeGameAnalysis() {
     explanationSection.hidden = !credentialFeaturesAvailable;
     renderSummary();
     renderUsage();
+    setGameEvidence(payload.wdl_status, payload.engine_multipv);
     status.textContent = restored
       ? uiText.workspace_restored
       : labels.complete;
     syncStale();
   }
 
+  function gameWdlStatus() {
+    const lineSets = completed
+      .filter((entry) => entry && entry.lines.length)
+      .map((entry) => entry.lines);
+    if (!lineSets.length) {
+      return "estimated";
+    }
+    const native = lineSets.every((lines) =>
+      lines.every((line) => line.wdl)
+    );
+    return native ? "native" : "estimated";
+  }
+
+  function linesWithoutWdl(lines) {
+    return lines.map((line) => ({ ...line, wdl: null }));
+  }
+
   async function finish() {
+    const wdlStatus = estimatedWdlLocked
+      ? "estimated"
+      : gameWdlStatus();
+    if (wdlStatus === "estimated") {
+      estimatedWdlLocked = true;
+      setWorkspaceStatus(uiText.estimated_wdl_fallback, false);
+    }
     const payload = await postJson(root.dataset.resultsEndpoint, {
       start_fen: game.start_fen,
       moves: game.moves.map((move) => move.uci),
-      positions: completed.map((entry) => ({ lines: entry.lines })),
+      positions: completed.map((entry) => ({
+        lines:
+          wdlStatus === "native"
+            ? entry.lines
+            : linesWithoutWdl(entry.lines),
+      })),
     });
     await persistGame("complete", payload);
     await renderGameAnalysis(payload);
   }
 
   function clearDependentResults() {
+    setGameEvidence(null);
     for (const key of Object.keys(explanations)) {
       delete explanations[key];
     }
@@ -1031,6 +1151,9 @@ function initializeGameAnalysis() {
   }
 
   async function runQueue(reset) {
+    if (reset) {
+      estimatedWdlLocked = false;
+    }
     hasStarted = true;
     lastRunInput = openedGameInput;
     setStale(false);
@@ -1084,7 +1207,11 @@ function initializeGameAnalysis() {
       }
       await finish();
     } catch (exception) {
-      showError(labels.generic);
+      showError(
+        exception?.message === "wdl_source_mismatch"
+          ? labels.wdlSourceMismatch
+          : labels.generic
+      );
       status.textContent = uiText.analysis_stopped;
     } finally {
       if (token === runToken) {
@@ -1188,6 +1315,23 @@ function initializeGameAnalysis() {
       return;
     }
     lastRunInput = current.input || currentGameInput();
+    estimatedWdlLocked = Boolean(current.engine?.wdlFallback);
+    if (
+      current.result &&
+      (current.result.schema_version !== SCHEMA_VERSION ||
+        current.result.rules_version !== RULES_VERSION)
+    ) {
+      await updateUnifiedWorkspace((record) => {
+        record.current = null;
+        return record;
+      });
+      markCurrentResultSource(null);
+      setWorkspaceStatus(uiText.workspace_rules_updated, false);
+      if (workspaceRestore) {
+        workspaceRestore.hidden = true;
+      }
+      return;
+    }
     const sameGame =
       current.gameData?.start_fen === game.start_fen &&
       current.gameData?.moves?.length === game.moves.length &&
@@ -1300,8 +1444,11 @@ function initializeGameAnalysis() {
           indicators: data.indicators,
           evaluation_before: data.evaluation_before,
           evaluation_after: data.evaluation_after,
-          quality: data.quality,
-          cpl: data.cpl,
+          move_class: data.assessment.move_class,
+          tags: data.assessment.tags,
+          loss_pct: data.assessment.loss_pct,
+          turning_level: data.assessment.turning_level,
+          cpl: data.assessment.cpl,
           candidate_lines: activeCandidateLines,
         });
         if (!result.ok) {

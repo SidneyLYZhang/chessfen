@@ -3,6 +3,7 @@ from __future__ import annotations
 import http.server
 import io
 import json
+import copy
 import re
 import socket
 import ssl
@@ -926,7 +927,7 @@ def test_browser_cancels_and_continues_a_game_queue(
         "Analysis complete", timeout=30_000
     )
     expect(page.locator("[data-game-moves] [data-ply]")).to_have_count(3)
-    page.locator("[data-graph-ply='1']").click()
+    page.locator("[data-graph-ply='2']").click()
     expect(page.locator("[data-game-quality]")).not_to_be_empty()
 
 
@@ -1224,6 +1225,83 @@ def test_browser_source_switching_preserves_both_drafts(
     )
     expect(page.locator("#analysis-fen")).to_have_value(_START_FEN)
     assert engine_requests == []
+
+
+def test_browser_game_shows_best_great_miss_and_key_ply(
+    browser_page: Page, live_analysis_url: str
+) -> None:
+    page = browser_page
+    fake_analysis = _single_ply_game_analysis()
+    first = fake_analysis["plies"][0]
+    first["assessment"]["move_class"] = "normal"
+    first["assessment"]["tags"] = ["best", "great"]
+    first["assessment"]["is_key"] = False
+    first["assessment"]["key_reasons"] = []
+    first["is_key"] = False
+    first["key_reasons"] = []
+    second = copy.deepcopy(first)
+    second.update(
+        {
+            "ply": 2,
+            "number": 1,
+            "side": "black",
+            "uci": "e7e5",
+            "san": "e5",
+            "is_key": True,
+            "key_reasons": ["move_quality"],
+        }
+    )
+    second["assessment"].update(
+        {
+            "move_class": "blunder",
+            "tags": ["miss"],
+            "is_key": True,
+            "key_reasons": ["move_quality"],
+        }
+    )
+    fake_analysis["plies"].append(second)
+    fake_analysis["key_plies"] = [2]
+    fake_analysis["evaluations"].append(
+        {"kind": "cp", "value": 10, "text": "+0.10"}
+    )
+    fake_analysis["summary"] = {"normal": 1, "blunder": 1, "best": 1, "great": 1, "miss": 1, "key": 1}
+
+    def game_results(route) -> None:
+        route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps(fake_analysis),
+        )
+
+    page.route("**/tools/analysis/game/results", game_results)
+    page.goto(f"{live_analysis_url}/analysis?source=game")
+    page.locator("#pgn").fill('[White "A"]\n[Black "B"]\n\n1. e4 e5 *')
+    page.get_by_role("button", name="Parse PGN").click()
+    page.get_by_role("button", name="Open Game").click()
+    page.wait_for_load_state("load")
+    page.wait_for_selector("[data-game-root][data-game-ready='true']")
+    page.get_by_role("button", name="Start Game Analysis").click()
+    expect(page.locator("[data-game-status]")).to_contain_text(
+        "Analysis complete", timeout=30_000
+    )
+
+    expect(page.locator("[data-game-evidence]")).to_have_text(
+        "Native WDL evidence"
+    )
+    expect(page.locator("[data-game-provenance]")).to_contain_text(
+        "depth 18"
+    )
+    expect(page.locator("[data-game-moves] [data-ply='1']")).to_contain_text(
+        "Best · Great"
+    )
+    expect(page.locator("[data-game-moves] [data-ply='2']")).to_contain_text(
+        "Blunder · Miss"
+    )
+    page.locator("[data-game-moves] [data-ply='2']").click()
+    expect(page.locator("[data-game-quality]")).to_have_text(
+        "Blunder · Miss"
+    )
+    page.unroute("**/tools/analysis/game/results", game_results)
 
 
 def test_browser_source_switching_preserves_the_selected_game(
@@ -2355,6 +2433,11 @@ def _seed_workspace(page: Page, kind: str) -> None:
 
 def _single_ply_game_analysis() -> dict[str, Any]:
     return {
+        "schema_version": 2,
+        "rules_version": "wdl-2026-11-27",
+        "wdl_status": "native",
+        "depth": 18,
+        "engine_multipv": 3,
         "start_fen": _START_FEN,
         "evaluations": [
             {"kind": "cp", "value": 10, "text": "+0.10"},
@@ -2369,28 +2452,76 @@ def _single_ply_game_analysis() -> dict[str, Any]:
                 "san": "e4",
                 "before_fen": _START_FEN,
                 "after_fen": _AFTER_E4_FEN,
-                "quality": "best",
-                "cpl": 10,
-                "mate_loss": False,
-                "is_forced": False,
+                "assessment": {
+                    "move_class": "blunder",
+                    "tags": [],
+                    "loss_pct": 20.0,
+                    "win_before_S": 0.5,
+                    "win_after_S": 0.3,
+                    "wdl_before_S": [0.5, 0.4, 0.1],
+                    "wdl_after_S": [0.3, 0.4, 0.3],
+                    "turning_score": 0.4,
+                    "turning_level": "decisive",
+                    "possible_decisive_turn": True,
+                    "delta_cp": 100,
+                    "eval_before_cp_S": 20,
+                    "eval_after_cp_S": -80,
+                    "mate_before_S": None,
+                    "mate_after_S": None,
+                    "second_best_loss_pct": None,
+                    "is_key": True,
+                    "key_reasons": ["move_quality", "turning_point"],
+                    "cpl": 10,
+                    "mate_loss": False,
+                    "is_forced": False,
+                    "only_legal_move": False,
+                    "best_move": {
+                        "uci": "d2d4",
+                        "san": "d4",
+                        "fen": _START_FEN,
+                    },
+                    "actual_move": {
+                        "uci": "e2e4",
+                        "san": "e4",
+                        "fen": _AFTER_E4_FEN,
+                    },
+                    "best_evaluation": {
+                        "kind": "cp",
+                        "value": 20,
+                        "text": "+0.20",
+                    },
+                    "actual_evaluation": {
+                        "kind": "cp",
+                        "value": -80,
+                        "text": "-0.80",
+                    },
+                    "terminal": None,
+                    "metadata": {
+                        "schema_version": 2,
+                        "rules_version": "wdl-2026-11-27",
+                        "depth": 18,
+                        "multipv": 3,
+                        "wdl_status": "native",
+                    },
+                },
                 "is_key": True,
-                "key_reasons": ["quality"],
+                "key_reasons": ["move_quality", "turning_point"],
                 "evaluation_before": {
                     "kind": "cp",
-                    "value": 10,
-                    "text": "+0.10",
+                    "value": 20,
+                    "text": "+0.20",
                 },
                 "evaluation_after": {
                     "kind": "cp",
-                    "value": 10,
-                    "text": "+0.10",
+                    "value": -80,
+                    "text": "-0.80",
                 },
                 "exact_facts": {},
                 "indicators": {},
             }
         ],
         "key_plies": [1],
-        "summary": {},
+        "summary": {"blunder": 1, "key": 1},
     }
 
 
@@ -2648,14 +2779,62 @@ def test_browser_batches_key_ply_explanations_and_summary(
             "san": san,
             "before_fen": _START_FEN,
             "after_fen": _AFTER_E4_FEN,
-            "quality": "best",
-            "cpl": 10,
-            "mate_loss": False,
-            "is_forced": False,
+            "assessment": {
+                "move_class": "blunder",
+                "tags": [],
+                "loss_pct": 20.0,
+                "win_before_S": 0.5,
+                "win_after_S": 0.3,
+                "wdl_before_S": [0.5, 0.4, 0.1],
+                "wdl_after_S": [0.3, 0.4, 0.3],
+                "turning_score": 0.4,
+                "turning_level": "decisive",
+                "possible_decisive_turn": True,
+                "delta_cp": 100,
+                "eval_before_cp_S": 20,
+                "eval_after_cp_S": -80,
+                "mate_before_S": None,
+                "mate_after_S": None,
+                "second_best_loss_pct": None,
+                "is_key": True,
+                "key_reasons": ["move_quality", "turning_point"],
+                "cpl": 10,
+                "mate_loss": False,
+                "is_forced": False,
+                "only_legal_move": False,
+                "best_move": {
+                    "uci": "d2d4",
+                    "san": "d4",
+                    "fen": _START_FEN,
+                },
+                "actual_move": {
+                    "uci": uci,
+                    "san": san,
+                    "fen": _AFTER_E4_FEN,
+                },
+                "best_evaluation": {
+                    "kind": "cp",
+                    "value": 20,
+                    "text": "+0.20",
+                },
+                "actual_evaluation": {
+                    "kind": "cp",
+                    "value": -80,
+                    "text": "-0.80",
+                },
+                "terminal": None,
+                "metadata": {
+                    "schema_version": 2,
+                    "rules_version": "wdl-2026-11-27",
+                    "depth": 18,
+                    "multipv": 3,
+                    "wdl_status": "native",
+                },
+            },
             "is_key": True,
-            "key_reasons": ["quality"],
-            "evaluation_before": {"kind": "cp", "value": 10, "text": "+0.10"},
-            "evaluation_after": {"kind": "cp", "value": 10, "text": "+0.10"},
+            "key_reasons": ["move_quality", "turning_point"],
+            "evaluation_before": {"kind": "cp", "value": 20, "text": "+0.20"},
+            "evaluation_after": {"kind": "cp", "value": -80, "text": "-0.80"},
             "exact_facts": {},
             "indicators": {},
         }
@@ -2664,13 +2843,18 @@ def test_browser_batches_key_ply_explanations_and_summary(
         )
     ]
     fake_analysis = {
+        "schema_version": 2,
+        "rules_version": "wdl-2026-11-27",
+        "wdl_status": "native",
+        "depth": 18,
+        "engine_multipv": 3,
         "start_fen": _START_FEN,
         "evaluations": [
             {"kind": "cp", "value": 10, "text": "+0.10"} for _ in range(7)
         ],
         "plies": plies,
         "key_plies": [1, 2, 3, 4, 5, 6],
-        "summary": {},
+        "summary": {"blunder": 6, "key": 6},
     }
 
     def game_results(route) -> None:
@@ -3359,15 +3543,15 @@ def test_browser_openrouter_batches_and_summarizes_game_with_malformed_retry(
     manual_payload = json.loads(
         requests[0]["messages"][1]["content"].split("\n", 1)[1]
     )
-    assert manual_payload["quality"] == "best"
-    assert manual_payload["evaluation_before"]["value"] == 10
+    assert manual_payload["move_class"] == "blunder"
+    assert manual_payload["evaluation_before"]["value"] == 20
     payloads = [
         json.loads(item["messages"][1]["content"]) for item in requests[1:]
     ]
     assert [len(payload.get("targets", [])) for payload in payloads] == [1, 1, 0]
     target = payloads[-2]["targets"][0]
-    assert target["quality"] == "best"
-    assert target["evaluation_before"]["value"] == 10
+    assert target["move_class"] == "blunder"
+    assert target["evaluation_before"]["value"] == 20
     assert "key_plies" in payloads[-1]
     for body in requests:
         assert body["reasoning"] == {
@@ -3827,8 +4011,8 @@ def test_browser_deepseek_batches_summarizes_and_restores_game(
     assert len(requests) == 2
     payloads = [json.loads(item["messages"][1]["content"]) for item in requests]
     assert len(payloads[0]["targets"]) == 1
-    assert payloads[0]["targets"][0]["quality"] == "best"
-    assert payloads[0]["targets"][0]["evaluation_before"]["value"] == 10
+    assert payloads[0]["targets"][0]["move_class"] == "blunder"
+    assert payloads[0]["targets"][0]["evaluation_before"]["value"] == 20
     assert "key_plies" in payloads[1]
     for body in requests:
         assert body["thinking"] == {"type": "enabled"}
@@ -4474,8 +4658,8 @@ def test_browser_kimi_batches_and_summarizes_in_both_regions(
     assert len(requests) == 2
     payloads = [json.loads(item["messages"][1]["content"]) for item in requests]
     assert len(payloads[0]["targets"]) == 1
-    assert payloads[0]["targets"][0]["quality"] == "best"
-    assert payloads[0]["targets"][0]["evaluation_before"]["value"] == 10
+    assert payloads[0]["targets"][0]["move_class"] == "blunder"
+    assert payloads[0]["targets"][0]["evaluation_before"]["value"] == 20
     assert "key_plies" in payloads[1]
     for body in requests:
         assert body["max_completion_tokens"] == 16384
@@ -5006,8 +5190,8 @@ def test_browser_game_exports_pgn_and_markdown(
     assert exported.variations[1].san() == "d4"
     assert "keep me" in (first.comment or "")
     assert "[%eval -0.50]" in (first.comment or "")
-    assert "Quality: Best." in (first.comment or "")
-    assert 1 in first.nags
+    assert "Move class: Blunder." in (first.comment or "")
+    assert 4 in first.nags
 
     with page.expect_download() as download_info:
         page.locator("[data-game-export-markdown]").click()
@@ -5107,7 +5291,7 @@ def test_browser_markdown_export_is_localized(
         page.locator("[data-game-export-pgn]").click()
     pgn_content = Path(download_info.value.path()).read_text(encoding="utf-8")
     assert "sk-" not in pgn_content
-    assert "Quality: Best." in pgn_content
+    assert "Move class: Blunder." in pgn_content
     page.unroute("**/tools/analysis/game/results", game_results)
 
 
@@ -5840,7 +6024,7 @@ def test_browser_analysis_accessibility_and_mobile_layout(
     move = page.locator("[data-game-moves] [data-ply='1']")
     move_text = move.inner_text()
     assert re.search(
-        "Best|Excellent|Good|Inaccuracy|Mistake|Blunder|Forced",
+        "Best|Great|Miss|Inaccuracy|Mistake|Blunder",
         move_text,
     )
     assert re.search(r"\[[^\]·]+ · [+-]?(?:\d+\.\d+|M\d+)", move_text)
