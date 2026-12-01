@@ -1,7 +1,8 @@
 # 国际象棋着法评价与关键转折整合计算方案
 
-> 实现状态（2026-12-01）：本文是最初的设计方案。实际 ChessFEN 实现固定
-> `depth 18`，引擎 MultiPV 至少为 3（页面展示数可独立选择），不实现
+> 实现状态（2026-12-01）：本文是最初的设计方案。实际 ChessFEN 使用
+> depth 16 上限和每局面时间预算（默认 2000 ms；可 Unlimited），引擎
+> MultiPV 至少为 3（页面展示数可独立选择），不实现
 > `Brilliant` 标签；优先使用 Native WDL，若整轮无法取得 Native WDL 则使用
 > 统一估算回退并标记 `degraded`。术语、最终规则和已知验证限制以
 > `CONTEXT.md` 与 `docs/analysis-verification.md` 为准。
@@ -35,7 +36,7 @@ setoption name MultiPV value 3
 MultiPV 至少为 3，以便同时保留 Best、第二候选比较和 Great 判定；页面展示的 Candidate Lines 数量可以单独选择。推荐固定搜索条件，例如：
 
 ```text
-go depth 18
+go depth 16 movetime 2000
 ```
 
 或固定节点数：

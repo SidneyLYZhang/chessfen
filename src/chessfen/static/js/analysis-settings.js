@@ -2,10 +2,18 @@
 
 import { workspaceIsActive } from "/static/js/analysis-workspace.js";
 import { loadLlmProfile } from "/static/js/analysis-llm.js";
+import {
+  DEFAULT_TIME_BUDGET_MS,
+  normalizeTimeBudget,
+} from "/static/js/analysis-config.js";
 import { readMessages } from "/static/js/ui-messages.js";
 
 const STORAGE_KEY = "chessfen.analysis.settings.v1";
-const DEFAULTS = { multipv: 3, resource: "lite" };
+const DEFAULTS = {
+  multipv: 3,
+  resource: "lite",
+  timeBudget: DEFAULT_TIME_BUDGET_MS,
+};
 
 function readStoredSettings() {
   try {
@@ -24,6 +32,7 @@ export function loadAnalysisSettings() {
         ? stored.multipv
         : DEFAULTS.multipv,
     resource: stored.resource === "full" ? "full" : "lite",
+    timeBudget: normalizeTimeBudget(stored.timeBudget),
   };
 }
 
@@ -41,6 +50,7 @@ export function bindAnalysisSettings(root, onChange, beforeChange = null) {
   }
   const multipv = root.querySelector("[data-setting-multipv]");
   const resource = root.querySelector("[data-setting-resource]");
+  const timeBudget = root.querySelector("[data-setting-time-budget]");
   const warning = root.querySelector("[data-setting-resource-warning]");
   const provenance = root.querySelector("[data-engine-provenance]");
   let settings = loadAnalysisSettings();
@@ -48,6 +58,9 @@ export function bindAnalysisSettings(root, onChange, beforeChange = null) {
   function paint() {
     multipv.value = String(settings.multipv);
     resource.value = settings.resource;
+    if (timeBudget) {
+      timeBudget.value = String(settings.timeBudget ?? 0);
+    }
     warning.hidden = settings.resource !== "full";
     const resourceLabel =
       settings.resource === "full"
@@ -61,6 +74,9 @@ export function bindAnalysisSettings(root, onChange, beforeChange = null) {
     const next = {
       multipv: Number.parseInt(multipv.value, 10),
       resource: resource.value === "full" ? "full" : "lite",
+      timeBudget: timeBudget
+        ? normalizeTimeBudget(timeBudget.value)
+        : DEFAULTS.timeBudget,
     };
     if (beforeChange && !beforeChange(next)) {
       paint();
@@ -74,6 +90,7 @@ export function bindAnalysisSettings(root, onChange, beforeChange = null) {
 
   multipv.addEventListener("change", changed);
   resource.addEventListener("change", changed);
+  timeBudget?.addEventListener("change", changed);
   paint();
   return { current: () => settings };
 }

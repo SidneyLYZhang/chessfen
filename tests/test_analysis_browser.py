@@ -347,7 +347,7 @@ def test_real_browser_engine_analyzes_cancels_and_restarts(
     assert console_errors == []
 
 
-def test_browser_engine_uses_fixed_depth_three_multipv_and_wdl(
+def test_browser_engine_uses_depth16_time_budget_and_wdl(
     browser_page: Page, live_analysis_url: str
 ) -> None:
     page = browser_page
@@ -370,6 +370,9 @@ def test_browser_engine_uses_fixed_depth_three_multipv_and_wdl(
         })()"""
     )
     page.goto(f"{live_analysis_url}/analysis")
+    expect(page.locator("[data-setting-time-budget]")).to_have_value(
+        "2000"
+    )
     page.locator("[data-setting-multipv]").select_option("1")
     page.locator("#analysis-fen").fill(_START_FEN)
     page.get_by_role("button", name="Start analysis").click()
@@ -380,9 +383,73 @@ def test_browser_engine_uses_fixed_depth_three_multipv_and_wdl(
     messages = page.evaluate("() => window.__analysisWorkerMessages")
     assert "setoption name UCI_ShowWDL value true" in messages
     assert "setoption name MultiPV value 3" in messages
-    assert "go depth 18" in messages
-    assert not any("movetime" in message for message in messages)
+    assert "go depth 16 movetime 2000" in messages
     expect(page.locator("[data-candidate-line]")).to_have_count(1)
+
+
+def test_browser_unlimited_budget_reaches_depth16_without_movetime(
+    browser_page: Page, live_analysis_url: str
+) -> None:
+    page = browser_page
+    page.add_init_script(
+        """(() => {
+          const NativeWorker = window.Worker;
+          window.__analysisWorkerMessages = [];
+          window.Worker = class extends NativeWorker {
+            constructor(url, options) {
+              super(url, options);
+              const nativePost = this.postMessage.bind(this);
+              this.postMessage = (message, ...args) => {
+                if (typeof message === "string") {
+                  window.__analysisWorkerMessages.push(message);
+                }
+                return nativePost(message, ...args);
+              };
+            }
+          };
+        })()"""
+    )
+    page.goto(f"{live_analysis_url}/analysis")
+    page.locator("[data-setting-time-budget]").select_option("0")
+    page.locator("#analysis-fen").fill(_START_FEN)
+    page.get_by_role("button", name="Start analysis").click()
+    expect(page.locator("[data-analysis-status]")).to_contain_text(
+        "Analysis complete", timeout=30_000
+    )
+    messages = page.evaluate("() => window.__analysisWorkerMessages")
+    assert "go depth 16" in messages
+    assert not any("movetime" in message for message in messages)
+    workspace = json.loads(_unified_workspace_record_text(page))
+    current = workspace["current"]
+    assert current["engine"]["timeBudget"] is None
+    assert current["result"]["engine"]["reached_depth"] == 16
+    assert current["result"]["engine"]["time_capped"] is False
+
+
+def test_browser_short_budget_records_time_capped_metadata(
+    browser_page: Page, live_analysis_url: str
+) -> None:
+    page = browser_page
+    page.goto(f"{live_analysis_url}/analysis")
+    page.locator("[data-setting-time-budget]").select_option("500")
+    page.locator("#analysis-fen").fill(
+        "Bn1k1bnr/p5pp/2p1pp2/3p4/P3P1b1/4PPP1/1PP1K2P/RNBQ2NR w - - 1 11"
+    )
+    page.locator("#analysis-move").fill("Bb7")
+    page.get_by_role("button", name="Start analysis").click()
+    expect(page.locator("[data-analysis-status]")).to_contain_text(
+        "Analysis complete", timeout=30_000
+    )
+    workspace = json.loads(_unified_workspace_record_text(page))
+    current = workspace["current"]
+    metadata = current["result"]["assessment"]["metadata"]
+    assert metadata["depth"] == 16
+    assert metadata["time_budget_ms"] == 500
+    assert metadata["reached_depth"] < 16
+    assert metadata["time_capped"] is True
+    assert current["engine"]["timeBudget"] == 500
+    assert current["engine"]["depth"] == 16
+    assert current["result"]["engine"]["time_capped"] is True
 
 
 def test_browser_falls_back_to_estimated_evidence_without_native_wdl(
@@ -435,7 +502,7 @@ def test_browser_names_the_mating_side_for_a_mate_evaluation(
                     "lines": [
                         {
                             "rank": 1,
-                            "depth": 18,
+                            "depth": 16,
                             "evaluation": {
                                 "kind": "mate",
                                 "value": 3,
@@ -471,7 +538,7 @@ def test_browser_labels_a_mate_loss_without_a_fake_centipawn_value(
     def mate_loss_assessment(route) -> None:
         line = {
             "rank": 1,
-            "depth": 18,
+            "depth": 16,
             "evaluation": {"kind": "cp", "value": 0, "text": "0.00"},
             "moves": [{"uci": "e2e4", "san": "e4", "fen": _AFTER_E4_FEN}],
         }
@@ -530,7 +597,7 @@ def test_browser_labels_a_mate_loss_without_a_fake_centipawn_value(
                         "metadata": {
                             "schema_version": 2,
                             "rules_version": "wdl-2026-11-27",
-                            "depth": 18,
+                            "depth": 16,
                             "multipv": 3,
                             "wdl_status": "estimated",
                         },
@@ -637,7 +704,7 @@ def test_browser_assesses_an_actual_move_and_shows_its_facts(
         "Stockfish 19"
     )
     expect(page.locator("[data-analysis-provenance]")).to_contain_text(
-        "depth 18"
+        "depth 16"
     )
     expect(page.locator("[data-assessment-after-fen]")).to_have_text(
         _AFTER_E4_FEN
@@ -804,6 +871,11 @@ def test_browser_shows_terminal_result_without_candidate_lines(
     )
     expect(page.locator("[data-candidate-line]")).to_have_count(0)
     expect(page.get_by_role("button", name="Restart")).to_be_disabled()
+    workspace = json.loads(_unified_workspace_record_text(page))
+    engine = workspace["current"]["result"]["engine"]
+    assert engine["time_budget_ms"] == 2000
+    assert engine["reached_depth"] is None
+    assert engine["time_capped"] is False
 
     page.reload()
     expect(page.locator("[data-analysis-terminal]")).to_have_text(
@@ -949,9 +1021,17 @@ def test_browser_applies_local_multipv_and_resource_settings(
     page = browser_page
     page.goto(f"{live_analysis_url}/analysis")
     page.evaluate("window.chessfenUiMarker = 42")
+    expect(page.locator("[data-setting-time-budget]")).to_have_value(
+        "2000"
+    )
+    page.locator("[data-setting-time-budget]").select_option("500")
+    stored_settings = page.evaluate(
+        "() => JSON.parse(localStorage.getItem('chessfen.analysis.settings.v1'))"
+    )
+    assert stored_settings["timeBudget"] == 500
     page.locator("[data-setting-multipv]").select_option("1")
     expect(page.locator("[data-engine-runtime]")).to_contain_text(
-        "checking runtime · depth 18"
+        "checking runtime · depth 16"
     )
     page.locator("#analysis-fen").fill(_START_FEN)
     page.get_by_role("button", name="Start analysis").click()
@@ -959,7 +1039,7 @@ def test_browser_applies_local_multipv_and_resource_settings(
         "Analysis complete", timeout=30_000
     )
     expect(page.locator("[data-engine-runtime]")).to_contain_text(
-        "multithreaded · depth 18"
+        "multithreaded · depth 16"
     )
     expect(page.locator("[data-candidate-line]")).to_have_count(1)
 
@@ -973,6 +1053,10 @@ def test_browser_applies_local_multipv_and_resource_settings(
     page.locator("[data-setting-resource]").select_option("lite")
     page.locator("[data-setting-multipv]").select_option("3")
     assert page.evaluate("window.chessfenUiMarker") == 42
+    page.reload()
+    expect(page.locator("[data-setting-time-budget]")).to_have_value(
+        "500"
+    )
 
 
 def test_browser_restores_a_position_workspace_after_reload_and_new_page(
@@ -1345,7 +1429,7 @@ def test_browser_game_shows_best_great_miss_and_key_ply(
         "Native WDL evidence"
     )
     expect(page.locator("[data-game-provenance]")).to_contain_text(
-        "depth 18"
+        "depth 16"
     )
     expect(page.locator("[data-game-moves] [data-ply='1']")).to_contain_text(
         "Best"
@@ -1537,6 +1621,10 @@ def test_browser_migrates_a_legacy_position_workspace_without_reusing_results(
           });
           db.close();
           localStorage.setItem("chessfen.analysis.workspace.active", "1");
+          localStorage.setItem(
+            "chessfen.analysis.settings.v1",
+            JSON.stringify({ timeBudget: 500 })
+          );
         }""",
         _START_FEN,
     )
@@ -1546,6 +1634,7 @@ def test_browser_migrates_a_legacy_position_workspace_without_reusing_results(
     expect(page.locator("#analysis-move")).to_have_value("e4")
     expect(page.locator("[data-setting-multipv]")).to_have_value("2")
     expect(page.locator("[data-setting-resource]")).to_have_value("lite")
+    expect(page.locator("[data-setting-time-budget]")).to_have_value("500")
     expect(page.locator("[data-analysis-status]")).to_contain_text(
         "Analysis rules changed"
     )
@@ -1738,6 +1827,49 @@ def test_browser_invalidates_engine_results_after_settings_change(
     expect(page.locator("[data-analysis-result]")).to_be_hidden()
     expect(page.locator("[data-candidate-line]")).to_have_count(0)
     assert page.locator("#analysis-fen").input_value() == _START_FEN
+
+
+def test_browser_discards_a_saved_result_without_budget_snapshot(
+    browser_page: Page, live_analysis_url: str
+) -> None:
+    page = browser_page
+    page.goto(f"{live_analysis_url}/analysis")
+    page.locator("#analysis-fen").fill(_START_FEN)
+    page.get_by_role("button", name="Start analysis").click()
+    expect(page.locator("[data-analysis-status]")).to_contain_text(
+        "Analysis complete", timeout=30_000
+    )
+    page.evaluate(
+        """async () => {
+          const open = indexedDB.open("chessfen-analysis", 1);
+          const db = await new Promise((resolve, reject) => {
+            open.onsuccess = () => resolve(open.result);
+            open.onerror = () => reject(open.error);
+          });
+          const record = await new Promise((resolve, reject) => {
+            const tx = db.transaction("workspaces", "readonly");
+            const req = tx.objectStore("workspaces").get("unified-current");
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+          });
+          delete record.current.engine.timeBudget;
+          await new Promise((resolve, reject) => {
+            const tx = db.transaction("workspaces", "readwrite");
+            tx.objectStore("workspaces").put(record);
+            tx.oncomplete = resolve;
+            tx.onerror = () => reject(tx.error);
+          });
+          db.close();
+        }"""
+    )
+    page.reload()
+    expect(page.locator("[data-workspace-status]")).to_contain_text(
+        "discarded because engine settings changed"
+    )
+    expect(page.locator("[data-analysis-result]")).to_be_hidden()
+    assert page.locator("#analysis-fen").input_value() == _START_FEN
+    unified = json.loads(_unified_workspace_record_text(page))
+    assert unified["current"] is None
 
 
 def test_browser_resumes_the_first_incomplete_game_position(
@@ -2668,7 +2800,7 @@ def _route_fake_key_assessment(
                     "lines": [
                         {
                             "rank": 1,
-                            "depth": 18,
+                            "depth": 16,
                             "evaluation": {
                                 "kind": "cp",
                                 "value": 20,
@@ -2733,7 +2865,7 @@ def _route_fake_key_assessment(
                         "metadata": {
                             "schema_version": 2,
                             "rules_version": "wdl-2026-11-27",
-                            "depth": 18,
+                            "depth": 16,
                             "multipv": 3,
                             "wdl_status": "native",
                         },
@@ -2795,7 +2927,7 @@ def _single_ply_game_analysis() -> dict[str, Any]:
         "schema_version": 2,
         "rules_version": "wdl-2026-11-27",
         "wdl_status": "native",
-        "depth": 18,
+        "depth": 16,
         "engine_multipv": 3,
         "start_fen": _START_FEN,
         "evaluations": [
@@ -2857,7 +2989,7 @@ def _single_ply_game_analysis() -> dict[str, Any]:
                     "metadata": {
                         "schema_version": 2,
                         "rules_version": "wdl-2026-11-27",
-                        "depth": 18,
+                        "depth": 16,
                         "multipv": 3,
                         "wdl_status": "native",
                     },
@@ -3193,8 +3325,10 @@ def test_browser_game_estimated_fallback_strips_native_wdl(
         assessment["turning_score"] = None
         assessment["turning_level"] = "degraded"
         assessment["possible_decisive_turn"] = ply["ply"] == 1
+    captured_results: list[dict[str, Any]] = []
 
     def game_results(route) -> None:
+        captured_results.append(route.request.post_data_json)
         route.fulfill(
             status=200,
             content_type="application/json",
@@ -3215,6 +3349,8 @@ def test_browser_game_estimated_fallback_strips_native_wdl(
     expect(page.locator("[data-game-evidence]")).to_contain_text(
         "Estimated WDL evidence"
     )
+    assert captured_results
+    assert captured_results[0]["time_budget_ms"] == 2000
     expect(
         page.locator("[data-game-moves] [data-ply='1']")
     ).to_contain_text("Degraded")
@@ -3275,6 +3411,55 @@ def test_browser_game_estimated_fallback_strips_native_wdl(
         line.get("wdl") is None for line in restored_body["lines"]
     )
     page.unroute("**/tools/analysis/game/results", game_results)
+
+
+def test_browser_game_unlimited_budget_reaches_depth16(
+    browser_page: Page, live_analysis_url: str
+) -> None:
+    page = browser_page
+    page.add_init_script(
+        """(() => {
+          const NativeWorker = window.Worker;
+          window.__gameWorkerMessages = [];
+          window.Worker = class extends NativeWorker {
+            constructor(url, options) {
+              super(url, options);
+              const nativePost = this.postMessage.bind(this);
+              this.postMessage = (message, ...args) => {
+                if (typeof message === "string") {
+                  window.__gameWorkerMessages.push(message);
+                }
+                return nativePost(message, ...args);
+              };
+            }
+          };
+        })()"""
+    )
+    page.goto(f"{live_analysis_url}/analysis")
+    page.locator("[data-setting-time-budget]").select_option("0")
+    page.goto(f"{live_analysis_url}/tools/analysis/pgn")
+    page.locator("#pgn").fill('[White "A"]\n[Black "B"]\n\n1. e4 *')
+    page.get_by_role("button", name="Parse PGN").click()
+    page.get_by_role("button", name="Open Game").click()
+    page.wait_for_load_state("load")
+    page.wait_for_selector("[data-game-root][data-game-ready='true']")
+    page.get_by_role("button", name="Start Game Analysis").click()
+    expect(page.locator("[data-game-status]")).to_contain_text(
+        "Analysis complete", timeout=30_000
+    )
+    messages = page.evaluate("() => window.__gameWorkerMessages")
+    assert "go depth 16" in messages
+    assert not any("movetime" in message for message in messages)
+    workspace = json.loads(_unified_workspace_record_text(page))
+    current = workspace["current"]
+    assert current["engine"]["timeBudget"] is None
+    assert current["result"]["time_budget_ms"] is None
+    assert current["result"]["plies"][0]["assessment"]["metadata"][
+        "reached_depth"
+    ] == 16
+    assert current["result"]["plies"][0]["assessment"]["metadata"][
+        "time_capped"
+    ] is False
 
 
 def test_browser_game_detail_explanation_requires_key_and_grounds_payload(
@@ -3398,7 +3583,7 @@ def test_browser_game_detail_explanation_requires_key_and_grounds_payload(
     assert payload["source"] == "game"
     assert payload["provenance"]["schema_version"] == 2
     assert payload["provenance"]["wdl_status"] == "native"
-    assert payload["provenance"]["engine"]["depth"] == 18
+    assert payload["provenance"]["engine"]["depth"] == 16
     assert payload["game"]["mainline"].startswith("1. e4")
     target = payload["target"]
     assert target["ply"] == 1
@@ -3632,7 +3817,7 @@ def test_browser_batches_key_ply_explanations_and_summary(
                 "metadata": {
                     "schema_version": 2,
                     "rules_version": "wdl-2026-11-27",
-                    "depth": 18,
+                    "depth": 16,
                     "multipv": 3,
                     "wdl_status": "native",
                 },
@@ -3652,7 +3837,7 @@ def test_browser_batches_key_ply_explanations_and_summary(
         "schema_version": 2,
         "rules_version": "wdl-2026-11-27",
         "wdl_status": "native",
-        "depth": 18,
+        "depth": 16,
         "engine_multipv": 3,
         "start_fen": _START_FEN,
         "evaluations": [
@@ -6202,7 +6387,7 @@ def test_browser_markdown_export_is_localized(
             "**Rules version:** wdl-2026-11-27",
             "**WDL evidence:** Native",
             "**Engine:** Stockfish 19",
-            "**Search depth:** 18",
+            "**Search depth:** 16",
             "**MultiPV:** 3",
             "**Provider:** Not available",
             "**Model:** Not available",
@@ -6212,7 +6397,7 @@ def test_browser_markdown_export_is_localized(
             "**规则版本:** wdl-2026-11-27",
             "**WDL 证据:** 原生",
             "**引擎:** Stockfish 19",
-            "**搜索深度:** 18",
+            "**搜索深度:** 16",
             "**MultiPV:** 3",
             "**Provider:** 暂无",
             "**模型:** 暂无",
@@ -6222,7 +6407,7 @@ def test_browser_markdown_export_is_localized(
             "**Regelversion:** wdl-2026-11-27",
             "**WDL-Evidenz:** Nativ",
             "**Engine:** Stockfish 19",
-            "**Suchtiefe:** 18",
+            "**Suchtiefe:** 16",
             "**MultiPV:** 3",
             "**Provider:** Nicht verfügbar",
             "**Modell:** Nicht verfügbar",

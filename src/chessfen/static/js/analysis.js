@@ -29,6 +29,11 @@ import {
 } from "/static/js/analysis-export.js";
 import { credentialSecurityAvailable } from "/static/js/analysis-credential.js";
 import {
+  ANALYSIS_DEPTH,
+  normalizeTimeBudget,
+} from "/static/js/analysis-config.js";
+import { loadAnalysisSettings } from "/static/js/analysis-settings.js";
+import {
   lineSetsWdlStatus,
   lineWdlStatus,
   withoutWdl,
@@ -36,15 +41,8 @@ import {
 import { renderFactGroups } from "/static/js/analysis-facts.js";
 import { readMessages } from "/static/js/ui-messages.js";
 
-const STORED = (() => {
-  try {
-    return JSON.parse(
-      window.localStorage.getItem("chessfen.analysis.settings.v1") || "{}"
-    );
-  } catch (error) { return {}; }
-})();
-const MULTIPV = Number.isInteger(STORED.multipv) && STORED.multipv >= 1 && STORED.multipv <= 5 ? STORED.multipv : 3;
-const SEARCH_DEPTH = 18;
+const SEARCH_DEPTH = ANALYSIS_DEPTH;
+const INITIAL_SETTINGS = loadAnalysisSettings();
 const INIT_TIMEOUT_MS = 30000;
 const STOP_TIMEOUT_MS = 2000;
 const LITE_SINGLE_URL =
@@ -118,11 +116,12 @@ class EngineSupervisor {
     const requested = settings || {};
     const displayMultipv = Number.isInteger(requested.multipv)
       ? Math.min(5, Math.max(1, requested.multipv))
-      : MULTIPV;
+      : INITIAL_SETTINGS.multipv;
     this.settings = {
       multipv: displayMultipv,
       engineMultipv: Math.max(3, displayMultipv),
       depth: SEARCH_DEPTH,
+      timeBudget: normalizeTimeBudget(requested.timeBudget),
     };
     this.mixedRuntime = false;
     this.hasCompletedSearch = false;
@@ -158,6 +157,7 @@ class EngineSupervisor {
         multipv: displayMultipv,
         engineMultipv: Math.max(3, displayMultipv),
         depth: SEARCH_DEPTH,
+        timeBudget: normalizeTimeBudget(settings.timeBudget),
       };
     }
     this._terminateWorker();
@@ -240,7 +240,12 @@ class EngineSupervisor {
       return;
     }
     this.worker.postMessage(`position fen ${job.fen}`);
-    this.worker.postMessage(`go depth ${this.settings.depth}`);
+    const timeBudget = this.settings.timeBudget;
+    const timeClause =
+      timeBudget === null ? "" : ` movetime ${timeBudget}`;
+    this.worker.postMessage(
+      `go depth ${this.settings.depth}${timeClause}`
+    );
   }
 
   _ensureReady() {
@@ -315,11 +320,19 @@ class EngineSupervisor {
           });
         } else {
           this.hasCompletedSearch = true;
+          const reachedDepth = job.depth;
+          const timeCapped =
+            this.settings.timeBudget !== null &&
+            (reachedDepth ?? 0) < this.settings.depth;
           this._finishJob(job, {
             cancelled: false,
             lines,
             bestMove,
             depth: job.depth,
+            reachedDepth,
+            depthLimit: this.settings.depth,
+            timeBudgetMs: this.settings.timeBudget,
+            timeCapped,
             nps: job.nps,
             rootMove: job.rootMove || lines[0].pv[0],
           });
@@ -774,8 +787,9 @@ function initializeAnalysis() {
   const SCHEMA_VERSION = Number(root.dataset.schemaVersion || 2);
   const RULES_VERSION = root.dataset.rulesVersion || "";
   const analysisSettings = {
-    multipv: MULTIPV,
-    resource: STORED.resource === "full" ? "full" : "lite",
+    multipv: INITIAL_SETTINGS.multipv,
+    resource: INITIAL_SETTINGS.resource,
+    timeBudget: INITIAL_SETTINGS.timeBudget,
   };
   const runtimeElement = root.querySelector("[data-engine-runtime]");
   const runtimeText = {
@@ -801,7 +815,7 @@ function initializeAnalysis() {
     runtimeElement.textContent =
       `${label}` +
       (mixed ? ` · ${runtimeText.mixed}` : "") +
-      " · depth 18";
+      ` · depth ${SEARCH_DEPTH}`;
   }
   paintRuntime("checking");
   const engine = new EngineSupervisor(
@@ -829,6 +843,7 @@ function initializeAnalysis() {
       },
       settings: {
         multipv: analysisSettings.multipv,
+        timeBudget: analysisSettings.timeBudget,
       },
     }
   );
@@ -837,17 +852,23 @@ function initializeAnalysis() {
     const next = event.detail || {};
     if (
       !Number.isInteger(next.multipv) ||
-      !["lite", "full"].includes(next.resource)
+      !["lite", "full"].includes(next.resource) ||
+      !(
+        next.timeBudget === null ||
+        Number.isInteger(next.timeBudget)
+      )
     ) {
       return;
     }
     analysisSettings.multipv = next.multipv;
     analysisSettings.resource = next.resource;
+    analysisSettings.timeBudget = next.timeBudget;
     engineCandidatesForSettings = engineCandidates(analysisSettings.resource);
     const applied = engine.configure({
       candidates: engineCandidatesForSettings,
       settings: {
         multipv: analysisSettings.multipv,
+        timeBudget: analysisSettings.timeBudget,
       },
     });
     if (!applied) {
@@ -1085,25 +1106,36 @@ function initializeAnalysis() {
         ? saved.multipv
         : analysisSettings.multipv;
     const resource = saved.resource === "full" ? "full" : "lite";
+    const timeBudget =
+      saved.timeBudget === undefined
+        ? analysisSettings.timeBudget
+        : normalizeTimeBudget(saved.timeBudget);
     analysisSettings.multipv = multipv;
     analysisSettings.resource = resource;
+    analysisSettings.timeBudget = timeBudget;
     try {
       window.localStorage.setItem(
         "chessfen.analysis.settings.v1",
-        JSON.stringify({ multipv, resource })
+        JSON.stringify({ multipv, resource, timeBudget })
       );
     } catch (error) {
       /* The migrated record still preserves the draft without storage. */
     }
     const multipvSelect = root.querySelector("[data-setting-multipv]");
     const resourceSelect = root.querySelector("[data-setting-resource]");
+    const timeBudgetSelect = root.querySelector(
+      "[data-setting-time-budget]"
+    );
     if (multipvSelect) multipvSelect.value = String(multipv);
     if (resourceSelect) resourceSelect.value = resource;
+    if (timeBudgetSelect) {
+      timeBudgetSelect.value = String(timeBudget ?? 0);
+    }
     engineCandidatesForSettings = engineCandidates(resource);
     engineRuntime = engineCandidatesForSettings[0].runtime;
     engine.configure({
       candidates: engineCandidatesForSettings,
-      settings: { multipv },
+      settings: { multipv, timeBudget },
     });
     paintRuntime("checking");
   }
@@ -1618,6 +1650,11 @@ function initializeAnalysis() {
       display_lines:
         activeResult?.engine?.display_multipv ??
         analysisSettings.multipv,
+      time_budget_ms:
+        activeResult?.engine?.time_budget_ms ??
+        analysisSettings.timeBudget,
+      reached_depth: activeResult?.engine?.reached_depth ?? null,
+      time_capped: Boolean(activeResult?.engine?.time_capped),
       schema_version: activeResult?.schemaVersion ?? SCHEMA_VERSION,
       rules_version: activeResult?.rulesVersion || RULES_VERSION,
       wdl_status: activeResult?.wdlStatus || null,
@@ -2025,7 +2062,9 @@ function initializeAnalysis() {
     return lines.slice(0, Math.max(1, analysisSettings.multipv));
   }
 
-  function engineProvenance() {
+  function engineProvenance(result = null, afterResult = null) {
+    const reachedDepths = [result?.reachedDepth, afterResult?.reachedDepth]
+      .filter((value) => Number.isInteger(value));
     return {
       engine: root.dataset.engineVersion || "Stockfish 19",
       resource: analysisSettings.resource,
@@ -2033,6 +2072,13 @@ function initializeAnalysis() {
       depth: SEARCH_DEPTH,
       engine_multipv: Math.max(3, analysisSettings.multipv),
       display_multipv: analysisSettings.multipv,
+      time_budget_ms: analysisSettings.timeBudget,
+      reached_depth: reachedDepths.length
+        ? Math.min(...reachedDepths)
+        : null,
+      time_capped: Boolean(
+        result?.timeCapped || afterResult?.timeCapped
+      ),
     };
   }
 
@@ -2074,6 +2120,8 @@ function initializeAnalysis() {
           position,
           lines: [],
           assessment: null,
+          wdlStatus: null,
+          engine: engineProvenance(),
           explanation: null,
           explanationMeta: null,
           summaryExplanation: null,
@@ -2130,6 +2178,7 @@ function initializeAnalysis() {
           {
             fen: position.fen,
             move: position.actual_move.uci,
+            time_budget_ms: analysisSettings.timeBudget,
             lines: nativeEvidence
               ? beforeResult.lines
               : withoutWdl(beforeResult.lines),
@@ -2157,7 +2206,7 @@ function initializeAnalysis() {
           lines: visibleLines,
           assessment: assessed.assessment,
           wdlStatus: assessed.wdl_status,
-          engine: engineProvenance(),
+          engine: engineProvenance(beforeResult, afterResult),
           explanation: null,
           explanationMeta: null,
           telemetry: {
@@ -2203,7 +2252,7 @@ function initializeAnalysis() {
           lines: visibleLines,
           assessment: null,
           wdlStatus: normalized.wdl_status,
-          engine: engineProvenance(),
+          engine: engineProvenance(beforeResult),
           explanation: null,
           explanationMeta: null,
           telemetry: {

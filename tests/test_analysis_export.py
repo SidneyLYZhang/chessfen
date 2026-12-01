@@ -25,7 +25,7 @@ _METADATA = ExportMetadata(
     rules_version="wdl-2026-11-27",
     wdl_status="native",
     engine_version="Stockfish 19",
-    depth=18,
+    depth=16,
     engine_multipv=3,
     display_lines=3,
 )
@@ -95,7 +95,7 @@ def test_game_export_preserves_source_and_attaches_annotations() -> None:
     assert "schema 2" in (game.comment or "")
     assert "rules wdl-2026-11-27" in (game.comment or "")
     assert "WDL evidence native" in (game.comment or "")
-    assert "depth 18" in (game.comment or "")
+    assert "depth 16" in (game.comment or "")
     assert "MultiPV 3" in (game.comment or "")
     assert len(game.variations) == 2
     assert game.variations[1].san() == "d4"

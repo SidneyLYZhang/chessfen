@@ -13,7 +13,7 @@ from chessfen.render import RenderOptions, data_uri, render_fen
 BOARD_SIZE = 560
 ANALYSIS_SCHEMA_VERSION = 2
 ANALYSIS_RULES_VERSION = "wdl-2026-11-27"
-ANALYSIS_DEPTH = 18
+ANALYSIS_DEPTH = 16
 ANALYSIS_MULTIPV = 3
 
 ScoreKind: TypeAlias = Literal["cp", "mate"]
@@ -213,6 +213,9 @@ class AnalysisMetadata:
     depth: int
     multipv: int
     wdl_status: WDLStatus
+    time_budget_ms: int | None
+    reached_depth: int | None
+    time_capped: bool
 
 
 @dataclass(frozen=True)
@@ -746,6 +749,7 @@ def assess_position_v2(
     after_candidates: list[CandidateInput],
     *,
     previous_opponent_quality: MoveClass | None = None,
+    time_budget_ms: int | None = None,
 ) -> tuple[tuple[CandidateLine, ...], MoveAssessmentV2]:
     before_lines, base = _assess_position_base(
         fen, actual_value, before_candidates, after_candidates
@@ -871,6 +875,21 @@ def assess_position_v2(
         key_reasons.append("move_quality")
     if turning_level in {"light", "significant", "decisive"} or possible:
         key_reasons.append("turning_point")
+    max_reached_depth = max(
+        (line.depth for line in before_lines), default=None
+    )
+    reached_depth = (
+        min(max_reached_depth, ANALYSIS_DEPTH)
+        if max_reached_depth is not None
+        else None
+    )
+    time_capped = (
+        time_budget_ms is not None
+        and (
+            reached_depth is None
+            or reached_depth < ANALYSIS_DEPTH
+        )
+    )
 
     assessment = MoveAssessmentV2(
         move_class=move_class,
@@ -913,6 +932,9 @@ def assess_position_v2(
             depth=ANALYSIS_DEPTH,
             multipv=max(ANALYSIS_MULTIPV, len(before_lines)),
             wdl_status=source,
+            time_budget_ms=time_budget_ms,
+            reached_depth=reached_depth,
+            time_capped=time_capped,
         ),
     )
     return before_lines, assessment

@@ -100,6 +100,7 @@ class LinesRequest(FenRequest):
 class AssessmentRequest(LinesRequest):
     move: str = Field(min_length=1, max_length=30)
     after_lines: list[LineRequest] = Field(default_factory=list, max_length=5)
+    time_budget_ms: int | None = Field(default=None, ge=1, le=60_000)
 
 
 class GameLineRequest(BaseModel):
@@ -109,6 +110,7 @@ class GameLineRequest(BaseModel):
 class GameResultsRequest(BaseModel):
     start_fen: str = Field(max_length=200)
     moves: list[str] = Field(max_length=MAX_GAME_PLIES)
+    time_budget_ms: int | None = Field(default=None, ge=1, le=60_000)
     positions: list[GameLineRequest] = Field(
         max_length=MAX_GAME_PLIES + 1
     )
@@ -536,7 +538,10 @@ def analysis_game_results(
     ]
     try:
         analysis = analyze_game(
-            payload.start_fen, payload.moves, positions
+            payload.start_fen,
+            payload.moves,
+            positions,
+            time_budget_ms=payload.time_budget_ms,
         )
     except AnalysisInputError as exc:
         return analysis_error(exc.code)
@@ -761,6 +766,7 @@ def analysis_assess(
             payload.move,
             _candidate_inputs(payload.lines),
             _candidate_inputs(payload.after_lines),
+            time_budget_ms=payload.time_budget_ms,
         )
         mover_is_white = parse_analysis_fen(payload.fen).turn == chess.WHITE
     except AnalysisInputError as exc:

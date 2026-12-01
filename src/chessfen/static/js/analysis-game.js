@@ -28,6 +28,10 @@ import {
   exportPgn,
 } from "/static/js/analysis-export.js";
 import { EngineSupervisor, engineCandidates } from "/static/js/analysis.js";
+import {
+  ANALYSIS_DEPTH,
+} from "/static/js/analysis-config.js";
+import { loadAnalysisSettings } from "/static/js/analysis-settings.js";
 import { credentialSecurityAvailable } from "/static/js/analysis-credential.js";
 import {
   lineSetsWdlStatus,
@@ -36,7 +40,8 @@ import {
 import { renderFactGroups } from "/static/js/analysis-facts.js";
 import { readMessages } from "/static/js/ui-messages.js";
 
-const SEARCH_DEPTH = 18;
+const SEARCH_DEPTH = ANALYSIS_DEPTH;
+const INITIAL_SETTINGS = loadAnalysisSettings();
 
 function initializeGameAnalysis() {
   const root = document.querySelector("[data-game-root]");
@@ -314,10 +319,6 @@ function initializeGameAnalysis() {
     mateBlack: root.dataset.mateBlack,
   };
   const boardCache = new Map();
-  const stored = (() => {
-    try { return JSON.parse(window.localStorage.getItem("chessfen.analysis.settings.v1") || "{}"); }
-    catch (error) { return {}; }
-  })();
   const workspaceStatus = document.querySelector("[data-workspace-status]");
   const explanationSection = document.querySelector("[data-game-explanation-section]");
   const explanationKeyHint = document.querySelector(
@@ -371,11 +372,9 @@ function initializeGameAnalysis() {
   const exportText = collectExportText();
   const workspaceRestore = document.querySelector("[data-workspace-restore]");
   const analysisSettings = {
-    multipv:
-      Number.isInteger(stored.multipv) && stored.multipv >= 1 && stored.multipv <= 5
-        ? stored.multipv
-        : 3,
-    resource: stored.resource === "full" ? "full" : "lite",
+    multipv: INITIAL_SETTINGS.multipv,
+    resource: INITIAL_SETTINGS.resource,
+    timeBudget: INITIAL_SETTINGS.timeBudget,
   };
   const runtime = document.querySelector("[data-engine-runtime]");
   const runtimeText = {
@@ -401,7 +400,7 @@ function initializeGameAnalysis() {
     runtime.textContent =
       `${label}` +
       (mixed ? ` · ${runtimeText.mixed}` : "") +
-      " · depth 18";
+      ` · depth ${SEARCH_DEPTH}`;
   }
   function updateGameTelemetry(info) {
     if (info.depth !== null && info.depth !== undefined) {
@@ -439,6 +438,10 @@ function initializeGameAnalysis() {
         } else if (fellBack) {
           setWorkspaceStatus(root.dataset.runtimeFallbackMessage, false);
         }
+      },
+      settings: {
+        multipv: analysisSettings.multipv,
+        timeBudget: analysisSettings.timeBudget,
       },
     }
   );
@@ -969,6 +972,9 @@ function initializeGameAnalysis() {
     const storedMeta =
       Object.values(explanations)[0]?.meta || summaryMeta || null;
     const profile = loadLlmProfile();
+    const reachedDepths = completed
+      .map((entry) => entry?.reachedDepth)
+      .filter((value) => Number.isInteger(value));
     return {
       white: exportText.white,
       black: exportText.black,
@@ -978,6 +984,17 @@ function initializeGameAnalysis() {
         analysis?.engine_multipv ??
         Math.max(3, analysisSettings.multipv),
       display_lines: analysisSettings.multipv,
+      time_budget_ms:
+        analysis?.time_budget_ms ?? analysisSettings.timeBudget,
+      reached_depth_min: reachedDepths.length
+        ? Math.min(...reachedDepths)
+        : null,
+      reached_depth_max: reachedDepths.length
+        ? Math.max(...reachedDepths)
+        : null,
+      time_capped_count: completed.filter(
+        (entry) => entry?.timeCapped
+      ).length,
       schema_version: analysis?.schema_version ?? null,
       rules_version: analysis?.rules_version || null,
       wdl_status: analysis?.wdl_status || null,
@@ -1179,6 +1196,14 @@ function initializeGameAnalysis() {
       move: `${ply.number}${ply.side === "white" ? "." : "..."} ${ply.san}`,
       move_class: ply.assessment.move_class,
       tags: ply.assessment.tags,
+      depth_limit: ply.assessment.metadata?.depth ?? null,
+      time_budget_ms:
+        ply.assessment.metadata?.time_budget_ms ?? null,
+      reached_depth:
+        ply.assessment.metadata?.reached_depth ?? null,
+      time_capped: Boolean(
+        ply.assessment.metadata?.time_capped
+      ),
       loss_pct: ply.assessment.loss_pct,
       win_before_S: ply.assessment.win_before_S,
       win_after_S: ply.assessment.win_after_S,
@@ -1215,10 +1240,24 @@ function initializeGameAnalysis() {
   }
 
   function gameProvenance() {
+    const reachedDepths = (analysis?.plies || [])
+      .map((ply) => ply.assessment?.metadata?.reached_depth)
+      .filter((value) => Number.isInteger(value));
     return {
       schema_version: analysis.schema_version,
       rules_version: analysis.rules_version,
       wdl_status: analysis.wdl_status,
+      time_budget_ms:
+        analysis.time_budget_ms ?? analysisSettings.timeBudget,
+      reached_depth_min: reachedDepths.length
+        ? Math.min(...reachedDepths)
+        : null,
+      reached_depth_max: reachedDepths.length
+        ? Math.max(...reachedDepths)
+        : null,
+      time_capped_count: (analysis?.plies || []).filter(
+        (ply) => ply.assessment?.metadata?.time_capped
+      ).length,
       engine: {
         name: "Stockfish",
         version: root.dataset.engineVersion || "Stockfish 19",
@@ -1227,6 +1266,7 @@ function initializeGameAnalysis() {
         depth: analysis.depth,
         engine_multipv: analysis.engine_multipv,
         display_multipv: analysisSettings.multipv,
+        time_budget_ms: analysis.time_budget_ms ?? analysisSettings.timeBudget,
       },
     };
   }
@@ -1520,6 +1560,7 @@ function initializeGameAnalysis() {
     const payload = await postJson(root.dataset.resultsEndpoint, {
       start_fen: game.start_fen,
       moves: game.moves.map((move) => move.uci),
+      time_budget_ms: analysisSettings.timeBudget,
       positions: completed.map((entry) => ({
         lines: entry.lines,
       })),
@@ -1611,7 +1652,13 @@ function initializeGameAnalysis() {
           status.textContent = labels.cancelled;
           return;
         }
-        completed[index] = { lines: result.lines };
+        completed[index] = {
+          lines: result.lines,
+          reachedDepth: result.reachedDepth,
+          depthLimit: result.depthLimit,
+          timeBudgetMs: result.timeBudgetMs,
+          timeCapped: result.timeCapped,
+        };
         await persistGame("incomplete", analysis);
       }
       await finish();

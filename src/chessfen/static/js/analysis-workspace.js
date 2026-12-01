@@ -1,5 +1,10 @@
 "use strict";
 
+import {
+  ANALYSIS_DEPTH,
+  normalizeTimeBudget,
+} from "/static/js/analysis-config.js";
+
 const DB_NAME = "chessfen-analysis";
 const STORE = "workspaces";
 const RECORD_ID = "current";
@@ -266,7 +271,8 @@ export function engineSnapshot(
     fallback: Boolean(fallback),
     multipv: settings.multipv,
     engineMultipv: Math.max(3, settings.multipv),
-    depth: 18,
+    depth: ANALYSIS_DEPTH,
+    timeBudget: normalizeTimeBudget(settings.timeBudget),
   };
 }
 
@@ -286,6 +292,7 @@ export function engineSettingsCompatible(
       saved.fallback === true ||
       saved.runtime === current.runtime) &&
     saved.multipv === current.multipv &&
-    saved.depth === current.depth
+    saved.depth === current.depth &&
+    saved.timeBudget === current.timeBudget
   );
 }

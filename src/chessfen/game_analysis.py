@@ -79,6 +79,7 @@ class GameAnalysis:
     wdl_status: WDLStatus
     depth: int
     engine_multipv: int
+    time_budget_ms: int | None
     start_fen: str
     evaluations: tuple[Evaluation, ...]
     plies: tuple[GamePly, ...]
@@ -172,6 +173,8 @@ def analyze_game(
     start_fen: str,
     ucis: list[str],
     positions: list[list[CandidateInput]],
+    *,
+    time_budget_ms: int | None = None,
 ) -> GameAnalysis:
     if len(ucis) > MAX_GAME_PLIES:
         raise ValueError("analysis_too_long")
@@ -195,6 +198,7 @@ def analyze_game(
             positions[index],
             positions[index + 1],
             previous_opponent_quality=previous_quality,
+            time_budget_ms=time_budget_ms,
         )
         wdl_statuses.add(assessment.metadata.wdl_status)
         max_multipv = max(
@@ -305,6 +309,7 @@ def analyze_game(
         wdl_status=wdl_status,
         depth=ANALYSIS_DEPTH,
         engine_multipv=max_multipv,
+        time_budget_ms=time_budget_ms,
         start_fen=start_fen,
         evaluations=tuple(evaluations),
         plies=tuple(plies),

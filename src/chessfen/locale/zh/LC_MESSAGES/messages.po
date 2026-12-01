@@ -1012,6 +1012,15 @@ msgstr "完整版（较大下载）"
 msgid "Full resources are about 99 MB and are downloaded only after this choice."
 msgstr "完整资源约 99 MB，只会在明确选择后下载。"
 
+msgid "Time per Position"
+msgstr "每局面时间预算"
+
+msgid "Unlimited"
+msgstr "不限制"
+
+msgid "Search stops at depth 16 or the time budget, whichever comes first."
+msgstr "搜索将在深度 16 或时间预算先到时停止。"
+
 msgid "Runtime is selected after checking browser support."
 msgstr "将在检查浏览器支持后选择运行模式。"
 

@@ -102,6 +102,18 @@ _Avoid_: "depth", "number of moves", using it for the Visitor's Candidate Line d
 The Visitor-selected number of Candidate Lines rendered in the Analysis workspace. It is independent of the engine's MultiPV and never below one.
 _Avoid_: "engine strength", "MultiPV"
 
+**Time budget**:
+The optional maximum search time the Visitor grants each Position or Game Ply. A finite budget and the depth ceiling stop the engine at whichever is reached first; Unlimited removes the time limit while retaining the depth ceiling.
+_Avoid_: "movetime" as a user-facing concept, applying one budget to the whole Game
+
+**Reached depth**:
+The deepest completed search depth recorded for a Position, used to distinguish a search that reached the depth ceiling from one stopped earlier by the time budget.
+_Avoid_: treating the configured depth ceiling as proof that search completed to that depth
+
+**Time-capped**:
+The provenance state of a result whose finite time budget stopped search before the configured depth ceiling. Unlimited searches and searches that reach the ceiling are not Time-capped.
+_Avoid_: "incomplete" without the budget cause, "degraded" (reserved for estimated Turning Point evidence)
+
 **Key Ply**:
 A Ply that is either a Mistake, a Blunder, a Light, Significant, or Decisive Turning Point, or an estimated-WDL Ply with a possible decisive change. Key Ply is a navigation and Explanation selection concept, not an additional Move Assessment class.
 _Avoid_: "interesting move" without selection criteria, treating every Key Ply as a Turning Point

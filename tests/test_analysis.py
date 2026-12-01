@@ -1433,6 +1433,45 @@ def test_analysis_assessment_preserves_forced_win_components(
     assert assessment["wdl_after_S"] == [0.5, 0.3, 0.2]
 
 
+def test_analysis_assessment_records_time_budget_and_reached_depth(
+    client: TestClient,
+) -> None:
+    response = _analysis_post(
+        client,
+        "/tools/analysis/assess",
+        {
+            "fen": _START_FEN,
+            "move": "e2e4",
+            "time_budget_ms": 500,
+            "lines": [
+                {
+                    "multipv": 1,
+                    "depth": 12,
+                    "score": {"kind": "cp", "value": 20},
+                    "wdl": {"win": 0.55, "draw": 0.35, "loss": 0.1},
+                    "pv": ["d2d4"],
+                }
+            ],
+            "after_lines": [
+                {
+                    "multipv": 1,
+                    "depth": 11,
+                    "score": {"kind": "cp", "value": -10},
+                    "wdl": {"win": 0.5, "draw": 0.35, "loss": 0.15},
+                    "pv": ["e7e5"],
+                }
+            ],
+        },
+    )
+
+    assert response.status_code == 200
+    metadata = response.json()["assessment"]["metadata"]
+    assert metadata["depth"] == 16
+    assert metadata["time_budget_ms"] == 500
+    assert metadata["reached_depth"] == 12
+    assert metadata["time_capped"] is True
+
+
 def test_analysis_assessment_is_mate_aware(
     client: TestClient,
 ) -> None:
@@ -1816,6 +1855,7 @@ def test_game_results_emit_miss_and_key_plies_from_native_wdl(
         {
             "start_fen": _START_FEN,
             "moves": ["d2d4", "e7e5"],
+            "time_budget_ms": 500,
             "positions": [
                 {
                     "lines": [
@@ -1865,8 +1905,13 @@ def test_game_results_emit_miss_and_key_plies_from_native_wdl(
     payload = response.json()
     assert payload["wdl_status"] == "native"
     assert payload["schema_version"] == 2
+    assert payload["depth"] == 16
+    assert payload["time_budget_ms"] == 500
     assert payload["key_plies"] == [1, 2]
     first, second = payload["plies"]
+    assert first["assessment"]["metadata"]["time_budget_ms"] == 500
+    assert first["assessment"]["metadata"]["reached_depth"] == 16
+    assert first["assessment"]["metadata"]["time_capped"] is False
     assert first["assessment"]["move_class"] == "blunder"
     assert "miss" not in first["assessment"]["tags"]
     assert second["assessment"]["move_class"] == "mistake"

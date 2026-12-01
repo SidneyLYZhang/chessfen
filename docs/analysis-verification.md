@@ -6,7 +6,7 @@ LLM Providers, release regressions, and verification limits.
 
 ## Automated gates
 
-- `uv run pytest -q`: 369 passed (final integrated suite).
+- `uv run pytest -q`: 374 passed (final integrated suite for #44).
 - `uv run mypy`: src, tests, and scripts; no issues.
 - JavaScript syntax checks: `node --check` on all changed ES modules.
 - CI installs and exercises Chromium, Firefox, and WebKit Playwright runtimes.
@@ -192,6 +192,10 @@ The settings page uses a narrower CSP than the Analysis document: no
 Provider calls.
 
 ## Performance
+
+Current default from #44: depth-16 ceiling with a per-Position 2000 ms budget.
+The 2026-12-01 result below is the superseded uncapped depth-18 measurement; #46
+will replace it with the depth-16 budget matrix.
 
 Required accepted scenario: ordinary four-core desktop, current stable Chrome,
 multithreaded lite, fixed depth 18, engine MultiPV three, 60-Ply Game, under 150
