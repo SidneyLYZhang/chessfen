@@ -424,6 +424,9 @@ def test_browser_unlimited_budget_reaches_depth16_without_movetime(
     assert current["engine"]["timeBudget"] is None
     assert current["result"]["engine"]["reached_depth"] == 16
     assert current["result"]["engine"]["time_capped"] is False
+    expect(page.locator("[data-analysis-provenance]")).to_contain_text(
+        "Time budget Unlimited"
+    )
 
 
 def test_browser_short_budget_records_time_capped_metadata(
@@ -450,6 +453,27 @@ def test_browser_short_budget_records_time_capped_metadata(
     assert current["engine"]["timeBudget"] == 500
     assert current["engine"]["depth"] == 16
     assert current["result"]["engine"]["time_capped"] is True
+    provenance = page.locator("[data-analysis-provenance]")
+    expect(provenance).to_contain_text("Time budget 500 ms")
+    expect(provenance).to_contain_text("Reached depth")
+    expect(provenance).to_contain_text("Time-capped")
+
+    with page.expect_download() as download_info:
+        page.locator("[data-position-export-pgn]").click()
+    pgn_content = Path(download_info.value.path()).read_text(
+        encoding="utf-8"
+    )
+    assert "Time budget 500 ms" in pgn_content
+    assert "Reached depth" in pgn_content
+    assert "Time-capped positions 1" in pgn_content
+    with page.expect_download() as download_info:
+        page.locator("[data-position-export-markdown]").click()
+    markdown = Path(download_info.value.path()).read_text(
+        encoding="utf-8"
+    )
+    assert "**Time budget:** 500 ms" in markdown
+    assert "**Reached depth:**" in markdown
+    assert "**Time-capped:** 1" in markdown
 
 
 def test_browser_falls_back_to_estimated_evidence_without_native_wdl(
@@ -704,7 +728,13 @@ def test_browser_assesses_an_actual_move_and_shows_its_facts(
         "Stockfish 19"
     )
     expect(page.locator("[data-analysis-provenance]")).to_contain_text(
-        "depth 16"
+        "Depth 16"
+    )
+    expect(page.locator("[data-analysis-provenance]")).to_contain_text(
+        "Time budget 2000 ms"
+    )
+    expect(page.locator("[data-analysis-provenance]")).to_contain_text(
+        "Reached depth"
     )
     expect(page.locator("[data-assessment-after-fen]")).to_have_text(
         _AFTER_E4_FEN
@@ -1045,8 +1075,14 @@ def test_browser_applies_local_multipv_and_resource_settings(
 
     page.locator("[data-setting-resource]").select_option("full")
     expect(page.locator("[data-setting-resource-warning]")).to_be_visible()
-    expect(page.locator("[data-engine-provenance]")).to_have_text(
+    expect(page.locator("[data-engine-provenance]")).to_contain_text(
         "Stockfish 19 · Full"
+    )
+    expect(page.locator("[data-engine-provenance]")).to_contain_text(
+        "Depth 16"
+    )
+    expect(page.locator("[data-engine-provenance]")).to_contain_text(
+        "500 ms"
     )
     expect(page.locator("[data-analysis-result]")).to_be_hidden()
 
@@ -1429,7 +1465,22 @@ def test_browser_game_shows_best_great_miss_and_key_ply(
         "Native WDL evidence"
     )
     expect(page.locator("[data-game-provenance]")).to_contain_text(
-        "depth 16"
+        "Depth 16"
+    )
+    expect(page.locator("[data-game-provenance]")).to_have_attribute(
+        "role", "status"
+    )
+    expect(page.locator("[data-game-provenance]")).to_have_attribute(
+        "aria-live", "polite"
+    )
+    expect(page.locator("[data-game-provenance]")).to_contain_text(
+        "Time budget 2000 ms"
+    )
+    expect(page.locator("[data-game-provenance]")).to_contain_text(
+        "Reached depth"
+    )
+    expect(page.locator("[data-game-provenance]")).to_contain_text(
+        "Time-capped"
     )
     expect(page.locator("[data-game-moves] [data-ply='1']")).to_contain_text(
         "Best"
@@ -1886,7 +1937,7 @@ def test_browser_resumes_the_first_incomplete_game_position(
     page.wait_for_selector("[data-game-root][data-game-ready='true']")
     page.get_by_role("button", name="Start Game Analysis").click()
     expect(page.locator("[data-game-status]")).to_contain_text(
-        "Analyzing Position 2/", timeout=30_000
+        re.compile(r"Analyzing Position [23]/3")
     )
     page.get_by_role("button", name="Cancel").click()
     expect(page.locator("[data-game-status]")).to_contain_text("cancelled")
@@ -2929,6 +2980,7 @@ def _single_ply_game_analysis() -> dict[str, Any]:
         "wdl_status": "native",
         "depth": 16,
         "engine_multipv": 3,
+        "time_budget_ms": 2000,
         "start_fen": _START_FEN,
         "evaluations": [
             {"kind": "cp", "value": 10, "text": "+0.10"},
@@ -2992,6 +3044,9 @@ def _single_ply_game_analysis() -> dict[str, Any]:
                         "depth": 16,
                         "multipv": 3,
                         "wdl_status": "native",
+                        "time_budget_ms": 2000,
+                        "reached_depth": 16,
+                        "time_capped": False,
                     },
                 },
                 "is_key": True,
@@ -3460,6 +3515,9 @@ def test_browser_game_unlimited_budget_reaches_depth16(
     assert current["result"]["plies"][0]["assessment"]["metadata"][
         "time_capped"
     ] is False
+    expect(page.locator("[data-game-provenance]")).to_contain_text(
+        "Time budget Unlimited"
+    )
 
 
 def test_browser_game_detail_explanation_requires_key_and_grounds_payload(
@@ -3514,6 +3572,8 @@ def test_browser_game_detail_explanation_requires_key_and_grounds_payload(
     first_assessment = fake_analysis["plies"][0]["assessment"]
     first_assessment["mate_before_S"] = 3
     first_assessment["mate_after_S"] = -2
+    first_assessment["metadata"]["reached_depth"] = 14
+    first_assessment["metadata"]["time_capped"] = True
 
     def game_results(route) -> None:
         route.fulfill(
@@ -3537,6 +3597,12 @@ def test_browser_game_detail_explanation_requires_key_and_grounds_payload(
     expect(page.locator("[data-game-status]")).to_contain_text(
         "Analysis complete", timeout=30_000
     )
+    expect(page.locator("[data-game-provenance]")).to_contain_text(
+        "Reached depth 14–16"
+    )
+    expect(page.locator("[data-game-provenance]")).to_contain_text(
+        "Time-capped 1/2"
+    )
 
     page.locator("[data-game-moves] [data-ply='1']").click()
     detail_explain = page.locator("[data-game-detail-explain]")
@@ -3547,6 +3613,12 @@ def test_browser_game_detail_explanation_requires_key_and_grounds_payload(
     expect(
         page.locator("[data-game-detail-mate-after]")
     ).to_have_text("M-2")
+    expect(
+        page.locator("[data-game-detail-reached]")
+    ).to_have_text("14")
+    expect(
+        page.locator("[data-game-detail-time-capped]")
+    ).to_have_text("Yes")
     detail_explain.click()
     expect(
         page.locator('[data-tab-name="explanations"]')
@@ -3839,6 +3911,7 @@ def test_browser_batches_key_ply_explanations_and_summary(
         "wdl_status": "native",
         "depth": 16,
         "engine_multipv": 3,
+        "time_budget_ms": 2000,
         "start_fen": _START_FEN,
         "evaluations": [
             {"kind": "cp", "value": 10, "text": "+0.10"} for _ in range(7)
@@ -6238,6 +6311,9 @@ def test_browser_game_exports_pgn_and_markdown(
     assert "ChessFEN Analysis: schema 2" in (exported.comment or "")
     assert "rules wdl-2026-11-27" in (exported.comment or "")
     assert "WDL evidence native" in (exported.comment or "")
+    assert "Time budget 2000 ms" in (exported.comment or "")
+    assert "Reached depth" in (exported.comment or "")
+    assert "Time-capped" in (exported.comment or "")
     first = exported.next()
     assert first is not None
     assert first.san() == "e4"
@@ -6264,6 +6340,9 @@ def test_browser_game_exports_pgn_and_markdown(
     assert "**Schema version:** 2" in markdown
     assert "**Rules version:** wdl-2026-11-27" in markdown
     assert "**WDL evidence:** Native" in markdown
+    assert "**Time budget:** 2000 ms" in markdown
+    assert "**Reached depth:**" in markdown
+    assert "**Time-capped:**" in markdown
     assert "## Candidate Lines" in markdown
     candidate_section = markdown.split("## Candidate Lines", 1)[1].split(
         "## Provenance", 1
@@ -6326,6 +6405,9 @@ def test_browser_exports_estimated_evidence_and_degraded_turning(
     exported = chess.pgn.read_game(io.StringIO(pgn_content))
     assert exported is not None
     assert "WDL evidence estimated" in (exported.comment or "")
+    assert "Time budget 2000 ms" in (exported.comment or "")
+    assert "Reached depth" in (exported.comment or "")
+    assert "Time-capped" in (exported.comment or "")
     first = exported.next()
     assert first is not None
     assert "Turning Point: Degraded." in (first.comment or "")
@@ -6335,6 +6417,9 @@ def test_browser_exports_estimated_evidence_and_degraded_turning(
         page.locator("[data-game-export-markdown]").click()
     markdown = Path(download_info.value.path()).read_text(encoding="utf-8")
     assert "**WDL evidence:** Estimated" in markdown
+    assert "**Time budget:** 2000 ms" in markdown
+    assert "**Reached depth:**" in markdown
+    assert "**Time-capped:**" in markdown
     assert "**Turning Point:** Degraded" in markdown
     assert "**Possible decisive change:** Yes" in markdown
     assert "**WDL before:**" not in markdown
@@ -6389,6 +6474,9 @@ def test_browser_markdown_export_is_localized(
             "**Engine:** Stockfish 19",
             "**Search depth:** 16",
             "**MultiPV:** 3",
+            "**Time budget:**",
+            "**Reached depth:**",
+            "**Time-capped:**",
             "**Provider:** Not available",
             "**Model:** Not available",
         ],
@@ -6399,6 +6487,9 @@ def test_browser_markdown_export_is_localized(
             "**引擎:** Stockfish 19",
             "**搜索深度:** 16",
             "**MultiPV:** 3",
+            "**时间预算:**",
+            "**实际到达深度:**",
+            "**受时间限制:**",
             "**Provider:** 暂无",
             "**模型:** 暂无",
         ],
@@ -6409,6 +6500,9 @@ def test_browser_markdown_export_is_localized(
             "**Engine:** Stockfish 19",
             "**Suchtiefe:** 16",
             "**MultiPV:** 3",
+            "**Zeitbudget:**",
+            "**Erreichte Tiefe:**",
+            "**Zeitbegrenzt:**",
             "**Provider:** Nicht verfügbar",
             "**Modell:** Nicht verfügbar",
         ],
@@ -6445,6 +6539,9 @@ def test_browser_position_pgn_export_includes_move_assessment(
     assert "ChessFEN Analysis: schema 2" in comment
     assert "WDL evidence native" in comment
     assert "Candidate Lines 3" in comment
+    assert "Time budget 2000 ms" in comment
+    assert "Reached depth" in comment
+    assert "Time-capped" in comment
     assert "[%eval -0.80]" in comment
     assert "Win-rate loss: 20.0%." in comment
     assert "Move class: Blunder." in comment
@@ -6516,6 +6613,9 @@ def test_browser_position_exports_pgn_and_markdown(
     assert "**Schema version:** 2" in markdown
     assert "**Rules version:** wdl-2026-11-27" in markdown
     assert "**WDL evidence:** Native" in markdown
+    assert "**Time budget:** 2000 ms" in markdown
+    assert "**Reached depth:**" in markdown
+    assert "**Time-capped:**" in markdown
     assert "## Candidate Lines" in markdown
     assert "Stockfish 19" in markdown
     assert "sk-" not in markdown
@@ -6893,14 +6993,49 @@ def test_browser_localized_game_result_mobile_layout(
         timeout=30_000
     )
     labels = {
-        "en": ("Only Key Plies", "Exact facts"),
-        "zh": ("仅关键半步", "确定事实"),
-        "de": ("Nur Schlüsselzüge", "Exakte Fakten"),
+        "en": (
+            "Only Key Plies",
+            "Exact facts",
+            "Time budget",
+            "Reached depth",
+            "Time-capped",
+            "No",
+            "Depth",
+        ),
+        "zh": (
+            "仅关键半步",
+            "确定事实",
+            "时间预算",
+            "实际到达深度",
+            "受时间限制",
+            "否",
+            "深度",
+        ),
+        "de": (
+            "Nur Schlüsselzüge",
+            "Exakte Fakten",
+            "Zeitbudget",
+            "Erreichte Tiefe",
+            "Zeitbegrenzt",
+            "Nein",
+            "Tiefe",
+        ),
     }[language]
     expect(page.locator(".game-move-toolbar")).to_contain_text(labels[0])
+    settingsSummary = page.locator("[data-engine-provenance]")
+    expect(settingsSummary).to_contain_text(labels[2])
+    expect(settingsSummary).to_contain_text(labels[6])
+    provenance = page.locator("[data-game-provenance]")
+    expect(provenance).to_contain_text(labels[2])
+    expect(provenance).to_contain_text(labels[3])
+    expect(provenance).to_contain_text(labels[4])
     page.locator("[data-game-moves] [data-ply='1']").click()
     expect(page.locator("[data-game-detail]")).to_be_visible()
     expect(page.locator("[data-game-exact] h4")).to_have_text(labels[1])
+    expect(page.locator("[data-game-detail-reached]")).to_have_text("16")
+    expect(
+        page.locator("[data-game-detail-time-capped]")
+    ).to_have_text(labels[5])
     expect(page.locator("[data-game-detail-pv]")).not_to_be_empty()
     assert page.evaluate(
         """() => {

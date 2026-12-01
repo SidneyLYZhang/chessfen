@@ -28,6 +28,10 @@ _METADATA = ExportMetadata(
     depth=16,
     engine_multipv=3,
     display_lines=3,
+    time_budget_ms=2000,
+    reached_depth_min=14,
+    reached_depth_max=16,
+    time_capped_count=3,
 )
 _PGN = """[Event "Original"]
 [Site "Local"]
@@ -97,6 +101,9 @@ def test_game_export_preserves_source_and_attaches_annotations() -> None:
     assert "WDL evidence native" in (game.comment or "")
     assert "depth 16" in (game.comment or "")
     assert "MultiPV 3" in (game.comment or "")
+    assert "Time budget 2000 ms" in (game.comment or "")
+    assert "Reached depth 14-16" in (game.comment or "")
+    assert "Time-capped positions 3" in (game.comment or "")
     assert len(game.variations) == 2
     assert game.variations[1].san() == "d4"
     first = game.next()
@@ -279,6 +286,8 @@ def test_position_export_uses_fen_setup_and_legal_variations() -> None:
     assert "schema 2" in (game.comment or "")
     assert "rules wdl-2026-11-27" in (game.comment or "")
     assert "WDL evidence native" in (game.comment or "")
+    assert "Time budget 2000 ms" in (game.comment or "")
+    assert "Reached depth 14-16" in (game.comment or "")
     assert "#1 0.30" in (first.comment or "")
 
 
@@ -340,9 +349,13 @@ def test_export_routes_require_origin_and_forbid_extra_fields(
         "rules_version": "wdl-2026-11-27",
         "wdl_status": "native",
         "engine_version": "Stockfish 19",
-        "depth": 18,
+        "depth": 16,
         "engine_multipv": 3,
         "display_lines": 3,
+        "time_budget_ms": 500,
+        "reached_depth_min": 12,
+        "reached_depth_max": 14,
+        "time_capped_count": 1,
         "annotations": [
             {
                 "ply": 1,
@@ -371,6 +384,9 @@ def test_export_routes_require_origin_and_forbid_extra_fields(
     assert "Tags: Best." in content
     assert "schema 2" in content
     assert "rules wdl-2026-11-27" in content
+    assert "Time budget 500 ms" in content
+    assert "Reached depth 12-14" in content
+    assert "Time-capped positions 1" in content
     mismatch = client.post(
         "/tools/analysis/export/game/pgn",
         json={**payload, "schema_version": 1},
@@ -399,9 +415,13 @@ def test_position_export_route_declares_schema_and_rejects_mismatch(
         "rules_version": "wdl-2026-11-27",
         "wdl_status": "native",
         "engine_version": "Stockfish 19",
-        "depth": 18,
+        "depth": 16,
         "engine_multipv": 3,
         "display_lines": 3,
+        "time_budget_ms": 500,
+        "reached_depth_min": 12,
+        "reached_depth_max": 14,
+        "time_capped_count": 1,
         "candidates": [],
     }
     response = client.post(
@@ -410,7 +430,11 @@ def test_position_export_route_declares_schema_and_rejects_mismatch(
         headers={**_EN, **_ORIGIN},
     )
     assert response.status_code == 200
-    assert "schema 2" in response.json()["content"]
+    content = response.json()["content"]
+    assert "schema 2" in content
+    assert "Time budget 500 ms" in content
+    assert "Reached depth 12-14" in content
+    assert "Time-capped positions 1" in content
     terminal_payload = {**payload}
     terminal_payload.pop("wdl_status")
     terminal = client.post(

@@ -1850,6 +1850,15 @@ msgstr "详细解释仅适用于关键半步。"
 msgid "No engine-detected move-level omission was found."
 msgstr "未发现引擎检测到的着法级遗漏。"
 
+msgid "Time budget"
+msgstr "时间预算"
+
+msgid "Reached depth"
+msgstr "实际到达深度"
+
+msgid "Time-capped"
+msgstr "受时间限制"
+
 msgid "Before FEN"
 msgstr "走前 FEN"
 

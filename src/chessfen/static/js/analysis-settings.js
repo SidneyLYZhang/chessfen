@@ -3,6 +3,7 @@
 import { workspaceIsActive } from "/static/js/analysis-workspace.js";
 import { loadLlmProfile } from "/static/js/analysis-llm.js";
 import {
+  ANALYSIS_DEPTH,
   DEFAULT_TIME_BUDGET_MS,
   normalizeTimeBudget,
 } from "/static/js/analysis-config.js";
@@ -53,6 +54,7 @@ export function bindAnalysisSettings(root, onChange, beforeChange = null) {
   const timeBudget = root.querySelector("[data-setting-time-budget]");
   const warning = root.querySelector("[data-setting-resource-warning]");
   const provenance = root.querySelector("[data-engine-provenance]");
+  const uiText = readMessages("ui-message");
   let settings = loadAnalysisSettings();
 
   function paint() {
@@ -66,8 +68,14 @@ export function bindAnalysisSettings(root, onChange, beforeChange = null) {
       settings.resource === "full"
         ? root.dataset.resourceFull || "Full"
         : root.dataset.resourceLite || "Lite";
+    const budgetLabel =
+      settings.timeBudget === null
+        ? root.dataset.budgetUnlimited || "Unlimited"
+        : `${settings.timeBudget} ms`;
     provenance.textContent =
-      `${root.dataset.engineVersion || "Stockfish 19"} · ${resourceLabel}`;
+      `${root.dataset.engineVersion || "Stockfish 19"} · ` +
+      `${resourceLabel} · ${uiText.depth} ${ANALYSIS_DEPTH} · ` +
+      `${uiText.time_budget} ${budgetLabel}`;
   }
 
   function changed() {

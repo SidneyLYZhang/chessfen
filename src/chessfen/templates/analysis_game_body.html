@@ -131,7 +131,7 @@
         <div><dt>{% trans %}Move assessment{% endtrans %}</dt><dd data-game-quality></dd></div>
       </dl>
       <p class="analysis-evidence" data-game-evidence hidden aria-live="polite"></p>
-      <p class="field-hint" data-game-provenance hidden></p>
+      <p class="field-hint" data-game-provenance role="status" aria-live="polite" hidden></p>
       <div class="analysis-graph-block">
         <div class="analysis-graph-heading"><span>{% trans %}Evaluation graph{% endtrans %}</span><span>{% trans %}Click a point to inspect a Ply{% endtrans %}</span></div>
         <div class="analysis-eval-graph" data-game-graph></div>
@@ -169,6 +169,8 @@
             <div><dt>{% trans %}WDL before{% endtrans %}</dt><dd data-game-detail-wdl-before></dd></div>
             <div><dt>{% trans %}WDL after{% endtrans %}</dt><dd data-game-detail-wdl-after></dd></div>
             <div><dt>{% trans %}Evidence{% endtrans %}</dt><dd data-game-detail-evidence></dd></div>
+            <div><dt>{% trans %}Reached depth{% endtrans %}</dt><dd data-game-detail-reached></dd></div>
+            <div><dt>{% trans %}Time-capped{% endtrans %}</dt><dd data-game-detail-time-capped></dd></div>
             <div><dt>{% trans %}Terminal{% endtrans %}</dt><dd data-game-detail-terminal></dd></div>
           </dl>
           <button class="secondary-button small-button" type="button" data-game-detail-explain hidden>{% trans %}Explain this Key Ply{% endtrans %}</button>

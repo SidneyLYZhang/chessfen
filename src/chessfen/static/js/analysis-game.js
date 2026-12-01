@@ -110,6 +110,12 @@ function initializeGameAnalysis() {
   const detailEvidence = document.querySelector(
     "[data-game-detail-evidence]"
   );
+  const detailReached = document.querySelector(
+    "[data-game-detail-reached]"
+  );
+  const detailTimeCapped = document.querySelector(
+    "[data-game-detail-time-capped]"
+  );
   const detailTerminal = document.querySelector(
     "[data-game-detail-terminal]"
   );
@@ -223,14 +229,43 @@ function initializeGameAnalysis() {
       evidenceElement.textContent = label;
       evidenceElement.hidden = !label;
     }
-    if (provenanceElement) {
-      provenanceElement.textContent = label
-        ? `${root.dataset.engineVersion || "Stockfish 19"} · ` +
-          `${analysisSettings.resource} · ${engineRuntime} · ` +
-          `depth ${SEARCH_DEPTH} · MultiPV ${Math.max(3, multipv)}`
-        : "";
-      provenanceElement.hidden = !label;
+    if (!provenanceElement) {
+      return;
     }
+    if (!label) {
+      provenanceElement.textContent = "";
+      provenanceElement.hidden = true;
+      return;
+    }
+    const budget = analysis?.time_budget_ms;
+    const budgetText =
+      budget === undefined
+        ? uiText.not_available
+        : budget === null
+          ? uiText.unlimited
+          : `${budget} ms`;
+    const reachedDepths = (analysis?.plies || [])
+      .map((ply) => ply.assessment?.metadata?.reached_depth)
+      .filter((value) => Number.isInteger(value));
+    const reachedText = reachedDepths.length
+      ? `${Math.min(...reachedDepths)}–${Math.max(...reachedDepths)}`
+      : labels.notAvailable;
+    const cappedCount = (analysis?.plies || []).filter(
+      (ply) => ply.assessment?.metadata?.time_capped
+    ).length;
+    const total = analysis?.plies?.length || 0;
+    const parts = [
+      root.dataset.engineVersion || "Stockfish 19",
+      analysisSettings.resource,
+      engineRuntime,
+      `${uiText.depth} ${analysis?.depth ?? SEARCH_DEPTH}`,
+      `MultiPV ${Math.max(3, multipv)}`,
+      `${uiText.time_budget} ${budgetText}`,
+      `${uiText.reached_depth} ${reachedText}`,
+      `${uiText.time_capped} ${cappedCount}/${total}`,
+    ];
+    provenanceElement.textContent = parts.join(" · ");
+    provenanceElement.hidden = false;
   }
 
   function formatWdl(wdl) {
@@ -755,6 +790,14 @@ function initializeGameAnalysis() {
     detailEvidence.textContent =
       evidenceLabels[assessment.metadata?.wdl_status] ||
       labels.notAvailable;
+    detailReached.textContent = Number.isInteger(
+      assessment.metadata?.reached_depth
+    )
+      ? String(assessment.metadata.reached_depth)
+      : labels.notAvailable;
+    detailTimeCapped.textContent = assessment.metadata?.time_capped
+      ? uiText.yes
+      : uiText.no;
     detailTerminal.textContent = terminalText(assessment.terminal);
     detailExplain.hidden =
       !assessment.is_key || !credentialFeaturesAvailable;
@@ -972,8 +1015,9 @@ function initializeGameAnalysis() {
     const storedMeta =
       Object.values(explanations)[0]?.meta || summaryMeta || null;
     const profile = loadLlmProfile();
-    const reachedDepths = completed
-      .map((entry) => entry?.reachedDepth)
+    const plies = analysis?.plies || [];
+    const reachedDepths = plies
+      .map((ply) => ply.assessment?.metadata?.reached_depth)
       .filter((value) => Number.isInteger(value));
     return {
       white: exportText.white,
@@ -984,16 +1028,15 @@ function initializeGameAnalysis() {
         analysis?.engine_multipv ??
         Math.max(3, analysisSettings.multipv),
       display_lines: analysisSettings.multipv,
-      time_budget_ms:
-        analysis?.time_budget_ms ?? analysisSettings.timeBudget,
+      time_budget_ms: analysis?.time_budget_ms,
       reached_depth_min: reachedDepths.length
         ? Math.min(...reachedDepths)
         : null,
       reached_depth_max: reachedDepths.length
         ? Math.max(...reachedDepths)
         : null,
-      time_capped_count: completed.filter(
-        (entry) => entry?.timeCapped
+      time_capped_count: plies.filter(
+        (ply) => ply.assessment?.metadata?.time_capped
       ).length,
       schema_version: analysis?.schema_version ?? null,
       rules_version: analysis?.rules_version || null,
@@ -1086,6 +1129,7 @@ function initializeGameAnalysis() {
       const validExplanations = includeExplanations
         ? await validGameExplanations()
         : {};
+      const provenance = exportProvenance();
       await exportPgn(root.dataset.exportPgnEndpoint, {
         pgn: selectedPgn || fallbackPgn,
         game_index: selectedPgn ? 0 : fallbackIndex,
@@ -1093,10 +1137,14 @@ function initializeGameAnalysis() {
         schema_version: analysis.schema_version,
         rules_version: analysis.rules_version,
         wdl_status: analysis.wdl_status,
-        engine_version: root.dataset.engineVersion || "Stockfish 19",
-        depth: analysis.depth,
-        engine_multipv: analysis.engine_multipv,
-        display_lines: analysisSettings.multipv,
+        engine_version: provenance.engine,
+        depth: provenance.depth,
+        engine_multipv: provenance.multipv,
+        display_lines: provenance.display_lines,
+        time_budget_ms: provenance.time_budget_ms,
+        reached_depth_min: provenance.reached_depth_min,
+        reached_depth_max: provenance.reached_depth_max,
+        time_capped_count: provenance.time_capped_count,
         annotations: exportAnnotations(
           includeExplanations,
           validExplanations
@@ -1247,8 +1295,7 @@ function initializeGameAnalysis() {
       schema_version: analysis.schema_version,
       rules_version: analysis.rules_version,
       wdl_status: analysis.wdl_status,
-      time_budget_ms:
-        analysis.time_budget_ms ?? analysisSettings.timeBudget,
+      time_budget_ms: analysis.time_budget_ms ?? null,
       reached_depth_min: reachedDepths.length
         ? Math.min(...reachedDepths)
         : null,
@@ -1266,7 +1313,7 @@ function initializeGameAnalysis() {
         depth: analysis.depth,
         engine_multipv: analysis.engine_multipv,
         display_multipv: analysisSettings.multipv,
-        time_budget_ms: analysis.time_budget_ms ?? analysisSettings.timeBudget,
+        time_budget_ms: analysis.time_budget_ms ?? null,
       },
     };
   }

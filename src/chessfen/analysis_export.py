@@ -37,6 +37,10 @@ class ExportMetadata:
     depth: int
     engine_multipv: int
     display_lines: int
+    time_budget_ms: int | None
+    reached_depth_min: int | None
+    reached_depth_max: int | None
+    time_capped_count: int
 
 
 @dataclass(frozen=True)
@@ -78,6 +82,23 @@ def _clamp_comment(value: str) -> str:
 
 def _metadata_comment(metadata: ExportMetadata) -> str:
     wdl_status = metadata.wdl_status or "not available"
+    budget = (
+        "Unlimited"
+        if metadata.time_budget_ms is None
+        else f"{metadata.time_budget_ms} ms"
+    )
+    if metadata.reached_depth_min is None:
+        reached = "not available"
+    elif (
+        metadata.reached_depth_max is None
+        or metadata.reached_depth_max == metadata.reached_depth_min
+    ):
+        reached = str(metadata.reached_depth_min)
+    else:
+        reached = (
+            f"{metadata.reached_depth_min}"
+            f"-{metadata.reached_depth_max}"
+        )
     return _clamp_comment(
         f"{_METADATA_PREFIX} "
         f"schema {metadata.schema_version}; "
@@ -86,7 +107,10 @@ def _metadata_comment(metadata: ExportMetadata) -> str:
         f"{metadata.engine_version}; "
         f"depth {metadata.depth}; "
         f"MultiPV {metadata.engine_multipv}; "
-        f"Candidate Lines {metadata.display_lines}."
+        f"Candidate Lines {metadata.display_lines}; "
+        f"Time budget {budget}; "
+        f"Reached depth {reached}; "
+        f"Time-capped positions {metadata.time_capped_count}."
     )
 
 

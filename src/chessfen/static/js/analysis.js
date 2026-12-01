@@ -1433,10 +1433,35 @@ function initializeAnalysis() {
     const label = evidenceLabel(status);
     evidenceElement.textContent = label;
     evidenceElement.hidden = !label;
-    provenanceElement.textContent = label
-      ? `${provenance.engine} · ${provenance.resource} · ${provenance.runtime} · depth ${provenance.depth} · MultiPV ${provenance.engine_multipv}`
-      : "";
-    provenanceElement.hidden = !label;
+    if (!label) {
+      provenanceElement.textContent = "";
+      provenanceElement.hidden = true;
+      return;
+    }
+    const budgetText =
+      provenance.time_budget_ms === undefined
+        ? uiText.not_available
+        : provenance.time_budget_ms === null
+          ? uiText.unlimited
+          : `${provenance.time_budget_ms} ms`;
+    const parts = [
+      provenance.engine,
+      provenance.resource,
+      provenance.runtime,
+      `${uiText.depth} ${provenance.depth}`,
+      `MultiPV ${provenance.engine_multipv}`,
+      `${uiText.time_budget} ${budgetText}`,
+    ];
+    if (Number.isInteger(provenance.reached_depth)) {
+      parts.push(
+        `${uiText.reached_depth} ${provenance.reached_depth}`
+      );
+    }
+    if (provenance.time_capped) {
+      parts.push(uiText.time_capped);
+    }
+    provenanceElement.textContent = parts.join(" · ");
+    provenanceElement.hidden = false;
   }
 
   function formatWdl(wdl) {
@@ -1534,7 +1559,10 @@ function initializeAnalysis() {
     assessmentEvidence.textContent = evidenceLabel(
       assessment.metadata?.wdl_status
     );
-    setWdlEvidence(assessment.metadata?.wdl_status);
+    setWdlEvidence(
+      assessment.metadata?.wdl_status,
+      activeResult?.engine || engineProvenance()
+    );
     assessmentWdl.hidden = !assessment.wdl_before_S;
     assessmentWdlBefore.textContent = formatWdl(assessment.wdl_before_S);
     assessmentWdlAfter.textContent = formatWdl(assessment.wdl_after_S);
@@ -1650,11 +1678,15 @@ function initializeAnalysis() {
       display_lines:
         activeResult?.engine?.display_multipv ??
         analysisSettings.multipv,
-      time_budget_ms:
-        activeResult?.engine?.time_budget_ms ??
-        analysisSettings.timeBudget,
+      time_budget_ms: activeResult?.engine?.time_budget_ms,
       reached_depth: activeResult?.engine?.reached_depth ?? null,
+      reached_depth_min:
+        activeResult?.engine?.reached_depth ?? null,
+      reached_depth_max:
+        activeResult?.engine?.reached_depth ?? null,
       time_capped: Boolean(activeResult?.engine?.time_capped),
+      time_capped_count:
+        activeResult?.engine?.time_capped ? 1 : 0,
       schema_version: activeResult?.schemaVersion ?? SCHEMA_VERSION,
       rules_version: activeResult?.rulesVersion || RULES_VERSION,
       wdl_status: activeResult?.wdlStatus || null,
@@ -1743,6 +1775,7 @@ function initializeAnalysis() {
     if (!activeResult || !activePosition) return;
     const includeExplanations = exportExplanations.checked;
     const lines = activeResult.lines || currentLines;
+    const provenance = exportProvenance();
     try {
       await exportPgn(root.dataset.exportPgnEndpoint, {
         fen: activePosition.fen,
@@ -1752,14 +1785,14 @@ function initializeAnalysis() {
         schema_version: activeResult.schemaVersion,
         rules_version: activeResult.rulesVersion,
         wdl_status: activeResult.wdlStatus,
-        engine_version: root.dataset.engineVersion || "Stockfish 19",
-        depth: activeResult.engine?.depth ?? SEARCH_DEPTH,
-        engine_multipv:
-          activeResult.engine?.engine_multipv ??
-          Math.max(3, analysisSettings.multipv),
-        display_lines:
-          activeResult.engine?.display_multipv ??
-          analysisSettings.multipv,
+        engine_version: provenance.engine,
+        depth: provenance.depth,
+        engine_multipv: provenance.multipv,
+        display_lines: provenance.display_lines,
+        time_budget_ms: provenance.time_budget_ms,
+        reached_depth_min: provenance.reached_depth_min,
+        reached_depth_max: provenance.reached_depth_max,
+        time_capped_count: provenance.time_capped_count,
         candidates: lines.map((line) => ({
           rank: line.rank,
           score_kind: line.evaluation.kind,
@@ -2195,7 +2228,10 @@ function initializeAnalysis() {
           return;
         }
         const visibleLines = displayedLines(assessed.lines);
-        setWdlEvidence(assessed.wdl_status);
+        setWdlEvidence(
+          assessed.wdl_status,
+          engineProvenance(beforeResult, afterResult)
+        );
         renderLines(visibleLines);
         activeAssessment = assessed.assessment;
         renderAssessment(assessed.assessment);
@@ -2215,6 +2251,7 @@ function initializeAnalysis() {
             rootMove: beforeResult.rootMove,
           },
         };
+        setWdlEvidence(assessed.wdl_status, activeResult.engine);
         await persistPosition("complete", activeResult);
         explanationSection.hidden = !credentialFeaturesAvailable;
         renderExplanation(null, null);
@@ -2243,7 +2280,10 @@ function initializeAnalysis() {
           return;
         }
         const visibleLines = displayedLines(normalized.lines);
-        setWdlEvidence(normalized.wdl_status);
+        setWdlEvidence(
+          normalized.wdl_status,
+          engineProvenance(beforeResult)
+        );
         renderLines(visibleLines);
         activeResult = {
           schemaVersion: SCHEMA_VERSION,

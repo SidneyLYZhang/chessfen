@@ -1850,6 +1850,15 @@ msgstr "Detaillierte Erklärungen sind nur für Schlüssel-Plys verfügbar."
 msgid "No engine-detected move-level omission was found."
 msgstr "Es wurde keine engine-erkannte Zugauslassung gefunden."
 
+msgid "Time budget"
+msgstr "Zeitbudget"
+
+msgid "Reached depth"
+msgstr "Erreichte Tiefe"
+
+msgid "Time-capped"
+msgstr "Zeitbegrenzt"
+
 msgid "Before FEN"
 msgstr "FEN vorher"
 
