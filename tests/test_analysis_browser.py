@@ -505,7 +505,6 @@ def test_browser_labels_a_mate_loss_without_a_fake_centipawn_value(
                         "key_reasons": ["move_quality", "turning_point"],
                         "cpl": None,
                         "mate_loss": True,
-                        "is_forced": False,
                         "only_legal_move": False,
                         "best_move": {
                             "uci": "d2d4",
@@ -2295,8 +2294,8 @@ def test_browser_best_move_explanation_requires_no_omission_claim(
                                             "The Best line keeps the centre."
                                         ),
                                         "missed_opportunities": (
-                                            "No engine-detected move-level "
-                                            "omission was found."
+                                            "The actual move missed a "
+                                            "central break."
                                         ),
                                         "consequences": (
                                             "The position stays balanced. "
@@ -2348,6 +2347,14 @@ def test_browser_best_move_explanation_requires_no_omission_claim(
     assert payload["assessment"]["actual_move"]["san"] == (
         payload["assessment"]["best_move"]["san"]
     )
+    with page.expect_download() as download_info:
+        page.locator("[data-position-export-markdown]").click()
+    markdown = Path(download_info.value.path()).read_text(encoding="utf-8")
+    assert (
+        "**Missed opportunities:** "
+        "No engine-detected move-level omission was found."
+    ) in markdown
+    assert "The actual move missed a central break." not in markdown
     page.unroute("https://api.openai.test/**", provider)
 
 
@@ -2697,7 +2704,6 @@ def _route_fake_key_assessment(
                         "key_reasons": ["move_quality", "turning_point"],
                         "cpl": 100,
                         "mate_loss": False,
-                        "is_forced": False,
                         "only_legal_move": False,
                         "best_move": {
                             "uci": best_uci,
@@ -2826,7 +2832,6 @@ def _single_ply_game_analysis() -> dict[str, Any]:
                     "key_reasons": ["move_quality", "turning_point"],
                     "cpl": 10,
                     "mate_loss": False,
-                    "is_forced": False,
                     "only_legal_move": False,
                     "best_move": {
                         "uci": "d2d4",
@@ -3163,6 +3168,115 @@ def test_browser_generates_a_selected_game_ply_explanation(
     page.unroute("https://api.openai.test/**", provider)
 
 
+def test_browser_game_source_without_open_game_has_no_type_error(
+    browser_page: Page, live_analysis_url: str
+) -> None:
+    page = browser_page
+    errors: list[str] = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.goto(f"{live_analysis_url}/analysis?source=game")
+    expect(page.get_by_role("heading", level=1)).to_be_visible()
+    assert errors == []
+
+
+def test_browser_game_estimated_fallback_strips_native_wdl(
+    browser_page: Page, live_analysis_url: str
+) -> None:
+    page = browser_page
+    fake_analysis = _two_ply_game_analysis()
+    fake_analysis["wdl_status"] = "estimated"
+    for ply in fake_analysis["plies"]:
+        assessment = ply["assessment"]
+        assessment["metadata"]["wdl_status"] = "estimated"
+        assessment["wdl_before_S"] = None
+        assessment["wdl_after_S"] = None
+        assessment["turning_score"] = None
+        assessment["turning_level"] = "degraded"
+        assessment["possible_decisive_turn"] = ply["ply"] == 1
+
+    def game_results(route) -> None:
+        route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps(fake_analysis),
+        )
+
+    page.route("**/tools/analysis/game/results", game_results)
+    page.goto(f"{live_analysis_url}/tools/analysis/pgn")
+    page.locator("#pgn").fill('[White "A"]\n[Black "B"]\n\n1. e4 e5 *')
+    page.get_by_role("button", name="Parse PGN").click()
+    page.get_by_role("button", name="Open Game").click()
+    page.wait_for_load_state("load")
+    page.wait_for_selector("[data-game-root][data-game-ready='true']")
+    page.get_by_role("button", name="Start Game Analysis").click()
+    expect(page.locator("[data-game-status]")).to_contain_text(
+        "Analysis complete", timeout=30_000
+    )
+    expect(page.locator("[data-game-evidence]")).to_contain_text(
+        "Estimated WDL evidence"
+    )
+    expect(
+        page.locator("[data-game-moves] [data-ply='1']")
+    ).to_contain_text("Degraded")
+    expect(
+        page.locator("[data-game-moves] [data-ply='2']")
+    ).not_to_contain_text("Degraded")
+    with page.expect_request(
+        lambda request: request.method == "POST"
+        and request.url.endswith("/tools/analysis/lines")
+    ) as request_info:
+        page.locator("[data-game-moves] [data-ply='1']").click()
+    body = request_info.value.post_data_json
+    assert body is not None
+    assert body["lines"]
+    assert all(line.get("wdl") is None for line in body["lines"])
+
+    page.evaluate(
+        """async () => {
+          const open = indexedDB.open("chessfen-analysis", 1);
+          const db = await new Promise((resolve, reject) => {
+            open.onsuccess = () => resolve(open.result);
+            open.onerror = () => reject(open.error);
+          });
+          const record = await new Promise((resolve, reject) => {
+            const tx = db.transaction("workspaces", "readonly");
+            const req = tx.objectStore("workspaces").get("unified-current");
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+          });
+          for (const entry of record.current.engine.completed) {
+            for (const line of entry?.lines || []) {
+              line.wdl = [0.5, 0.3, 0.2];
+            }
+          }
+          record.current.engine.wdlFallback = true;
+          await new Promise((resolve, reject) => {
+            const tx = db.transaction("workspaces", "readwrite");
+            tx.objectStore("workspaces").put(record);
+            tx.oncomplete = resolve;
+            tx.onerror = () => reject(tx.error);
+          });
+          db.close();
+        }"""
+    )
+    page.goto(f"{live_analysis_url}/tools/analysis/pgn")
+    expect(page.locator("[data-workspace-restore]")).to_be_visible()
+    with page.expect_navigation():
+        page.locator("[data-workspace-restore-button]").click()
+    page.wait_for_selector("[data-game-root][data-game-ready='true']")
+    with page.expect_request(
+        lambda request: request.method == "POST"
+        and request.url.endswith("/tools/analysis/lines")
+    ) as request_info:
+        page.locator("[data-game-moves] [data-ply='1']").click()
+    restored_body = request_info.value.post_data_json
+    assert restored_body is not None
+    assert all(
+        line.get("wdl") is None for line in restored_body["lines"]
+    )
+    page.unroute("**/tools/analysis/game/results", game_results)
+
+
 def test_browser_game_detail_explanation_requires_key_and_grounds_payload(
     browser_page: Page, live_analysis_url: str
 ) -> None:
@@ -3212,6 +3326,9 @@ def test_browser_game_detail_explanation_requires_key_and_grounds_payload(
         )
 
     fake_analysis = _two_ply_game_analysis()
+    first_assessment = fake_analysis["plies"][0]["assessment"]
+    first_assessment["mate_before_S"] = 3
+    first_assessment["mate_after_S"] = -2
 
     def game_results(route) -> None:
         route.fulfill(
@@ -3239,6 +3356,12 @@ def test_browser_game_detail_explanation_requires_key_and_grounds_payload(
     page.locator("[data-game-moves] [data-ply='1']").click()
     detail_explain = page.locator("[data-game-detail-explain]")
     expect(detail_explain).to_be_visible()
+    expect(
+        page.locator("[data-game-detail-mate-before]")
+    ).to_have_text("M3")
+    expect(
+        page.locator("[data-game-detail-mate-after]")
+    ).to_have_text("M-2")
     detail_explain.click()
     expect(
         page.locator('[data-tab-name="explanations"]')
@@ -3484,7 +3607,6 @@ def test_browser_batches_key_ply_explanations_and_summary(
                 "key_reasons": ["move_quality", "turning_point"],
                 "cpl": 10,
                 "mate_loss": False,
-                "is_forced": False,
                 "only_legal_move": False,
                 "best_move": {
                     "uci": "d2d4",

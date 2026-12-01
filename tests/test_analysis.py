@@ -933,10 +933,12 @@ def test_analysis_lines_include_schema_v2_wdl_evidence(
     [
         (0.0, "normal"),
         (4.9, "normal"),
+        (4.96, "normal"),
         (5.0, "inaccuracy"),
         (9.9, "inaccuracy"),
         (10.0, "mistake"),
         (14.9, "mistake"),
+        (14.96, "mistake"),
         (15.0, "blunder"),
     ],
 )
@@ -1376,7 +1378,6 @@ def test_analysis_assessment_marks_a_forced_move_and_draw(
     assert assessment["move_class"] == "normal"
     assert assessment["tags"] == ["best"]
     assert assessment["only_legal_move"] is True
-    assert assessment["is_forced"] is True
     assert assessment["cpl"] == 0
     assert assessment["mate_loss"] is False
     assert assessment["metadata"]["wdl_status"] == "estimated"
@@ -1391,6 +1392,45 @@ def test_analysis_assessment_marks_a_forced_move_and_draw(
         "kind": "insufficient_material",
         "winner": None,
     }
+
+
+def test_analysis_assessment_preserves_forced_win_components(
+    client: TestClient,
+) -> None:
+    response = _analysis_post(
+        client,
+        "/tools/analysis/assess",
+        {
+            "fen": "7k/7p/8/8/8/8/1q6/K7 w - - 0 1",
+            "move": "a1b2",
+            "lines": [
+                {
+                    "multipv": 1,
+                    "depth": 18,
+                    "score": {"kind": "cp", "value": 0},
+                    "wdl": {"win": 0.6, "draw": 0.3, "loss": 0.1},
+                    "pv": ["a1b2"],
+                }
+            ],
+            "after_lines": [
+                {
+                    "multipv": 1,
+                    "depth": 18,
+                    "score": {"kind": "cp", "value": 0},
+                    "wdl": {"win": 0.2, "draw": 0.3, "loss": 0.5},
+                    "pv": ["h8g7"],
+                }
+            ],
+        },
+    )
+
+    assert response.status_code == 200
+    assessment = response.json()["assessment"]
+    assert assessment["move_class"] == "normal"
+    assert assessment["loss_pct"] == 0.0
+    assert assessment["win_before_S"] == 0.6
+    assert assessment["win_after_S"] == 0.5
+    assert assessment["wdl_after_S"] == [0.5, 0.3, 0.2]
 
 
 def test_analysis_assessment_is_mate_aware(

@@ -8,6 +8,7 @@ import {
   llmFailureMessage,
   explanationFingerprint,
   explanationCacheState,
+  finalizeNoOmission,
   requestExplanation,
   requestKeyPlyBatch,
   requestOverallSummary,
@@ -28,6 +29,10 @@ import {
 } from "/static/js/analysis-export.js";
 import { EngineSupervisor, engineCandidates } from "/static/js/analysis.js";
 import { credentialSecurityAvailable } from "/static/js/analysis-credential.js";
+import {
+  lineSetsWdlStatus,
+  withoutWdl,
+} from "/static/js/analysis-wdl.js";
 import { renderFactGroups } from "/static/js/analysis-facts.js";
 import { readMessages } from "/static/js/ui-messages.js";
 
@@ -35,11 +40,11 @@ const SEARCH_DEPTH = 18;
 
 function initializeGameAnalysis() {
   const root = document.querySelector("[data-game-root]");
-  const SCHEMA_VERSION = Number(root.dataset.schemaVersion || 2);
-  const RULES_VERSION = root.dataset.rulesVersion || "";
   if (!root) {
     return;
   }
+  const SCHEMA_VERSION = Number(root.dataset.schemaVersion || 2);
+  const RULES_VERSION = root.dataset.rulesVersion || "";
   const game = JSON.parse(root.dataset.game);
   const startButton = root.querySelector("[data-game-start]");
   const cancelButton = root.querySelector("[data-game-cancel]");
@@ -84,6 +89,12 @@ function initializeGameAnalysis() {
   );
   const detailEvalAfter = document.querySelector(
     "[data-game-detail-eval-after]"
+  );
+  const detailMateBefore = document.querySelector(
+    "[data-game-detail-mate-before]"
+  );
+  const detailMateAfter = document.querySelector(
+    "[data-game-detail-mate-after]"
   );
   const detailWdlBefore = document.querySelector(
     "[data-game-detail-wdl-before]"
@@ -148,15 +159,21 @@ function initializeGameAnalysis() {
   }
 
   function turningSummary(assessment) {
-    if (!assessment.turning_level || assessment.turning_level === "non_turning") {
+    if (
+      !assessment.turning_level ||
+      assessment.turning_level === "non_turning"
+    ) {
       return "";
     }
-    const label = turningLabels[assessment.turning_level] ||
+    const label =
+      turningLabels[assessment.turning_level] ||
       assessment.turning_level;
-    return assessment.possible_decisive_turn &&
-      assessment.turning_level === "degraded"
-      ? `${label} · ${labels.possibleDecisive}`
-      : label;
+    if (assessment.turning_level === "degraded") {
+      return assessment.possible_decisive_turn
+        ? `${label} · ${labels.possibleDecisive}`
+        : "";
+    }
+    return label;
   }
 
   function assessmentBadges(assessment) {
@@ -615,17 +632,19 @@ function initializeGameAnalysis() {
     if (!cache.valid) {
       return;
     }
-    explanationSummary.textContent = stored.explanation.summary;
+    const shown = finalizeGameExplanation(
+      stored.explanation,
+      target
+    );
+    explanationSummary.textContent = shown.summary;
     explanationBestRationale.textContent =
-      stored.explanation.best_move_rationale;
+      shown.best_move_rationale;
     explanationMissed.textContent =
-      stored.explanation.missed_opportunities;
-    explanationConsequences.textContent =
-      stored.explanation.consequences;
+      shown.missed_opportunities;
+    explanationConsequences.textContent = shown.consequences;
     explanationAlternatives.textContent =
-      stored.explanation.alternatives || "—";
-    explanationUncertainty.textContent =
-      stored.explanation.uncertainty;
+      shown.alternatives || "—";
+    explanationUncertainty.textContent = shown.uncertainty;
   }
 
   function evaluationLabel(evaluation) {
@@ -718,6 +737,16 @@ function initializeGameAnalysis() {
     detailEvalAfter.textContent = evaluationLabel(
       data.evaluation_after
     );
+    detailMateBefore.textContent =
+      assessment.mate_before_S === null ||
+      assessment.mate_before_S === undefined
+        ? labels.notAvailable
+        : `M${assessment.mate_before_S}`;
+    detailMateAfter.textContent =
+      assessment.mate_after_S === null ||
+      assessment.mate_after_S === undefined
+        ? labels.notAvailable
+        : `M${assessment.mate_after_S}`;
     detailWdlBefore.textContent = formatWdl(assessment.wdl_before_S);
     detailWdlAfter.textContent = formatWdl(assessment.wdl_after_S);
     detailEvidence.textContent =
@@ -982,7 +1011,13 @@ function initializeGameAnalysis() {
         stored.meta
       );
       if (cache.valid) {
-        valid[target.ply] = stored;
+        valid[target.ply] = {
+          ...stored,
+          explanation: finalizeGameExplanation(
+            stored.explanation,
+            target
+          ),
+        };
       }
     }
     return valid;
@@ -1076,7 +1111,7 @@ function initializeGameAnalysis() {
     }));
     const markdown = buildGameMarkdown({
       text: exportText,
-      qualityLabels: {
+      assessmentLabels: {
         ...qualityLabels,
         ...turningLabels,
         normal: root.dataset.labelNormalClass,
@@ -1212,6 +1247,15 @@ function initializeGameAnalysis() {
       game: gameGrounding(),
       target,
     };
+  }
+
+  function finalizeGameExplanation(explanation, target) {
+    return finalizeNoOmission(
+      explanation,
+      target?.actual_move?.uci,
+      target?.best_move?.uci,
+      uiText.no_engine_omission
+    );
   }
 
   function currentGameTarget(ply) {
@@ -1445,20 +1489,25 @@ function initializeGameAnalysis() {
   }
 
   function gameWdlStatus() {
-    const lineSets = completed
-      .filter((entry) => entry && entry.lines.length)
-      .map((entry) => entry.lines);
-    if (!lineSets.length) {
-      return "estimated";
-    }
-    const native = lineSets.every((lines) =>
-      lines.every((line) => line.wdl)
+    return lineSetsWdlStatus(
+      completed
+        .filter((entry) => entry && entry.lines.length)
+        .map((entry) => entry.lines)
     );
-    return native ? "native" : "estimated";
   }
 
-  function linesWithoutWdl(lines) {
-    return lines.map((line) => ({ ...line, wdl: null }));
+  function stripCompletedWdl() {
+    for (const entry of completed) {
+      if (entry?.lines) {
+        entry.lines = withoutWdl(entry.lines);
+      }
+    }
+  }
+
+  function lockEstimatedWdl() {
+    estimatedWdlLocked = true;
+    stripCompletedWdl();
+    setWorkspaceStatus(uiText.estimated_wdl_fallback, false);
   }
 
   async function finish() {
@@ -1466,19 +1515,18 @@ function initializeGameAnalysis() {
       ? "estimated"
       : gameWdlStatus();
     if (wdlStatus === "estimated") {
-      estimatedWdlLocked = true;
-      setWorkspaceStatus(uiText.estimated_wdl_fallback, false);
+      lockEstimatedWdl();
     }
     const payload = await postJson(root.dataset.resultsEndpoint, {
       start_fen: game.start_fen,
       moves: game.moves.map((move) => move.uci),
       positions: completed.map((entry) => ({
-        lines:
-          wdlStatus === "native"
-            ? entry.lines
-            : linesWithoutWdl(entry.lines),
+        lines: entry.lines,
       })),
     });
+    if (payload.wdl_status === "estimated") {
+      lockEstimatedWdl();
+    }
     await persistGame("complete", payload);
     await renderGameAnalysis(payload);
   }
@@ -1689,6 +1737,7 @@ function initializeGameAnalysis() {
       }
       return;
     }
+    let estimatedLinesUpdated = false;
     lastRunInput = current.input || currentGameInput();
     estimatedWdlLocked = Boolean(current.engine?.wdlFallback);
     if (
@@ -1755,6 +1804,11 @@ function initializeGameAnalysis() {
         }
       });
     }
+    if (estimatedWdlLocked) {
+      stripCompletedWdl();
+      normalizedLines.clear();
+      estimatedLinesUpdated = true;
+    }
     hasStarted = completed.some(Boolean);
     if (current.explanations && typeof current.explanations === "object") {
       Object.assign(explanations, current.explanations);
@@ -1775,6 +1829,12 @@ function initializeGameAnalysis() {
           String(completed.filter(Boolean).length)
         )
         .replace("{total}", String(total));
+    }
+    if (estimatedLinesUpdated) {
+      await persistGame(
+        analysis ? "complete" : "incomplete",
+        analysis
+      );
     }
     workspaceRestore.hidden = true;
     setStale(false);

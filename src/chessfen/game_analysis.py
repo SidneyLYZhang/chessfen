@@ -13,6 +13,7 @@ from chessfen.analysis import (
     AnalysisInputError,
     CandidateInput,
     Evaluation,
+    KeyReason,
     MoveAssessmentV2,
     WDLStatus,
     assess_actual_move,
@@ -64,7 +65,7 @@ class GamePly:
     after_fen: str
     assessment: MoveAssessmentV2
     is_key: bool
-    key_reasons: tuple[str, ...]
+    key_reasons: tuple[KeyReason, ...]
     evaluation_before: Evaluation
     evaluation_after: Evaluation
     exact_facts: Mapping[str, object]

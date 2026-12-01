@@ -105,6 +105,18 @@ export function explanationCacheState(payload, profile, meta) {
   };
 }
 
+export function finalizeNoOmission(
+  explanation,
+  actualUci,
+  bestUci,
+  statement
+) {
+  if (!actualUci || actualUci !== bestUci) {
+    return explanation;
+  }
+  return { ...explanation, missed_opportunities: statement };
+}
+
 export function lockLlm() {
   unlockedKey = null;
   unlockedBaseUrl = null;

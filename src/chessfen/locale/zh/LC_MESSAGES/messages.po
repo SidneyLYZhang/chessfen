@@ -1838,6 +1838,9 @@ msgstr "原生 WDL 不可用，当前显示估算 WDL 证据；可使用“重�
 msgid "Detailed Explanations are available only for Key Plies."
 msgstr "详细解释仅适用于关键半步。"
 
+msgid "No engine-detected move-level omission was found."
+msgstr "未发现引擎检测到的着法级遗漏。"
+
 msgid "Before FEN"
 msgstr "走前 FEN"
 

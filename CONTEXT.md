@@ -54,6 +54,10 @@ _Avoid_: "last-move analysis" from a Full FEN alone
 An engine's centipawn or mate score for a Position, normalized to White's perspective: positive favors White and negative favors Black. Mate scores remain distinct from centipawn scores.
 _Avoid_: unqualified "score", side-to-move sign conventions, "advantage" without naming the favored side
 
+**Mover-perspective assessment fields**:
+The `_S` suffixed cp, mate, and win values inside a Move Assessment are expressed from the perspective of the side that made the actual Ply, so classification and Turning Point comparisons use the mover's results. They do not replace the White-perspective public Evaluation or the separately stored WDL arrays.
+_Avoid_: presenting `_S` values as public Evaluation, mixing their sign convention with White-perspective display fields
+
 **Win-Draw-Loss (WDL)**:
 The engine's estimated probabilities of Win, Draw, and Loss for the side to move. Native WDL and WDL estimated from Evaluation during fallback remain distinguishable.
 _Avoid_: treating win probability alone as the full result distribution, mixing side-to-move perspectives
@@ -75,8 +79,8 @@ An optional Game Analysis tag for an actual Ply that follows an opponent Mistake
 _Avoid_: applying Miss to a standalone Position without predecessor history, treating Miss as a primary Move Assessment class
 
 **Win-rate loss**:
-The non-negative difference, in percentage points, between the mover's win probability after the best alternative and after the actual Ply.
-_Avoid_: centipawn loss, raw Evaluation difference without normalizing perspective
+The non-negative difference, in percentage points, between the mover's win probability after the best alternative and after the actual Ply. Classification uses the unrounded value with floating-point noise snapped at six decimals; the displayed one-decimal percentage is presentation data. A sole legal move forces this value to zero and Normal + Best while preserving the real mover-perspective win components.
+_Avoid_: centipawn loss, raw Evaluation difference without normalizing perspective, reusing rounded display loss for threshold decisions
 
 **Centipawn Loss (CPL)**:
 The non-negative centipawn difference between the best alternative and the actual Ply from the mover's perspective; mate scores require a separate mate-aware comparison. CPL remains a diagnostic metric, not the primary Move Assessment threshold.

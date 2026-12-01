@@ -98,17 +98,17 @@ function winProbabilityText(value, text) {
     : text.not_available;
 }
 
-function assessmentDetails(assessment, text, qualityLabels) {
+function assessmentDetails(assessment, text, assessmentLabels) {
   const lines = [
     `- **${text.quality}:** ${
-      qualityLabels[assessment.move_class] || "—"
+      assessmentLabels[assessment.move_class] || "—"
     }`,
   ];
   if (assessment.tags?.length) {
     lines.push(
       `- **${text.tags}:** ` +
         assessment.tags
-          .map((tag) => qualityLabels[tag] || tag)
+          .map((tag) => assessmentLabels[tag] || tag)
           .join(", ")
     );
   }
@@ -124,7 +124,7 @@ function assessmentDetails(assessment, text, qualityLabels) {
   ) {
     lines.push(
       `- **${text.turning}:** ` +
-        `${qualityLabels[assessment.turning_level] ||
+        `${assessmentLabels[assessment.turning_level] ||
           assessment.turning_level}`
     );
   }
@@ -198,7 +198,7 @@ function provenanceLines(provenance, text, includeExplanations) {
 
 export function buildGameMarkdown({
   text,
-  qualityLabels,
+  assessmentLabels,
   game,
   inputPgn,
   analysis,
@@ -214,9 +214,9 @@ export function buildGameMarkdown({
     const assessment = ply.assessment;
     return (
       [
-        qualityLabels[assessment.move_class],
+        assessmentLabels[assessment.move_class],
         ...(assessment.tags || []).map(
-          (tag) => qualityLabels[tag] || tag
+          (tag) => assessmentLabels[tag] || tag
         ),
       ]
         .filter(Boolean)
@@ -225,7 +225,7 @@ export function buildGameMarkdown({
   };
   const qualityCounts = Object.entries(analysis.summary || {})
     .filter(([, count]) => count > 0)
-    .map(([quality, count]) => `${qualityLabels[quality] || quality}: ${count}`)
+    .map(([quality, count]) => `${assessmentLabels[quality] || quality}: ${count}`)
     .join(" · ");
   const lines = [
     `# ${text.game_title}`,
@@ -278,7 +278,7 @@ export function buildGameMarkdown({
     lines.push(
       `### ${ply.number}${ply.side === "white" ? "." : "..."} ${ply.san}`,
       "",
-      ...assessmentDetails(ply.assessment, text, qualityLabels)
+      ...assessmentDetails(ply.assessment, text, assessmentLabels)
     );
   }
   if (!wroteKeyDetails) lines.push(text.not_available, "");
@@ -321,7 +321,7 @@ export function buildGameMarkdown({
 
 export function buildPositionMarkdown({
   text,
-  qualityLabels,
+  assessmentLabels,
   inputFen,
   result,
   assessment,
@@ -345,7 +345,7 @@ export function buildPositionMarkdown({
     lines.push(
       `## ${text.actual_move}`,
       "",
-      ...assessmentDetails(assessment, text, qualityLabels)
+      ...assessmentDetails(assessment, text, assessmentLabels)
     );
   }
   if (includeExplanations && result.explanation) {

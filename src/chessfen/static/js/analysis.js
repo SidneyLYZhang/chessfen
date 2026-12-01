@@ -8,6 +8,7 @@ import {
   llmFailureMessage,
   explanationFingerprint,
   explanationCacheState,
+  finalizeNoOmission,
   requestExplanation,
   requestOverallSummary,
   unlockLlm,
@@ -27,6 +28,11 @@ import {
   exportPgn,
 } from "/static/js/analysis-export.js";
 import { credentialSecurityAvailable } from "/static/js/analysis-credential.js";
+import {
+  lineSetsWdlStatus,
+  lineWdlStatus,
+  withoutWdl,
+} from "/static/js/analysis-wdl.js";
 import { renderFactGroups } from "/static/js/analysis-facts.js";
 import { readMessages } from "/static/js/ui-messages.js";
 
@@ -1571,16 +1577,16 @@ function initializeAnalysis() {
     if (!cache.valid) {
       return;
     }
-    explanationSummary.textContent = explanation.summary;
+    const shown = finalizeExplanation(explanation);
+    explanationSummary.textContent = shown.summary;
     explanationBestRationale.textContent =
-      explanation.best_move_rationale;
+      shown.best_move_rationale;
     explanationMissed.textContent =
-      explanation.missed_opportunities;
-    explanationConsequences.textContent =
-      explanation.consequences;
+      shown.missed_opportunities;
+    explanationConsequences.textContent = shown.consequences;
     explanationAlternatives.textContent =
-      explanation.alternatives || "—";
-    explanationUncertainty.textContent = explanation.uncertainty;
+      shown.alternatives || "—";
+    explanationUncertainty.textContent = shown.uncertainty;
   }
 
   function renderPositionSummary(summary, meta) {
@@ -1632,7 +1638,9 @@ function initializeAnalysis() {
       profile,
       activeResult.explanationMeta
     );
-    return cache.valid ? activeResult.explanation : null;
+    return cache.valid
+      ? finalizeExplanation(activeResult.explanation)
+      : null;
   }
 
   function validPositionSummary() {
@@ -1735,11 +1743,11 @@ function initializeAnalysis() {
       ? validPositionExplanation()
       : null;
     const result = explanation
-      ? activeResult
+      ? { ...activeResult, explanation }
       : { ...activeResult, explanation: null };
     const markdown = buildPositionMarkdown({
       text: exportText,
-      qualityLabels: {
+      assessmentLabels: {
         ...messages.moveClasses,
         normal: root.dataset.labelNormalClass,
         ...messages.tags,
@@ -2013,34 +2021,6 @@ function initializeAnalysis() {
     return false;
   }
 
-  function candidateWdlStatus(lines) {
-    if (!lines.length) {
-      return "estimated";
-    }
-    const native = lines.filter((line) => line.wdl).length;
-    if (native === 0) {
-      return "estimated";
-    }
-    if (native === lines.length) {
-      return "native";
-    }
-    return "mixed";
-  }
-
-  function runWdlStatus(lineSets) {
-    const statuses = lineSets
-      .filter((lines) => lines && lines.length)
-      .map(candidateWdlStatus);
-    if (statuses.every((status) => status === "native")) {
-      return "native";
-    }
-    return "estimated";
-  }
-
-  function withoutWdl(lines) {
-    return lines.map((line) => ({ ...line, wdl: null }));
-  }
-
   function displayedLines(lines) {
     return lines.slice(0, Math.max(1, analysisSettings.multipv));
   }
@@ -2132,7 +2112,7 @@ function initializeAnalysis() {
             return;
           }
         }
-        const wdlStatus = runWdlStatus([
+        const wdlStatus = lineSetsWdlStatus([
           beforeResult.lines,
           afterResult ? afterResult.lines : [],
         ]);
@@ -2190,7 +2170,7 @@ function initializeAnalysis() {
         explanationSection.hidden = !credentialFeaturesAvailable;
         renderExplanation(null, null);
       } else {
-        const wdlStatus = candidateWdlStatus(beforeResult.lines);
+        const wdlStatus = lineWdlStatus(beforeResult.lines);
         const nativeEvidence = wdlStatus === "native" && !estimatedOnly;
         if (!nativeEvidence && !estimatedOnly) {
           estimatedWdlLocked = true;
@@ -2392,6 +2372,15 @@ function initializeAnalysis() {
     explanationGenerate?.focus();
   });
 
+  function finalizeExplanation(explanation) {
+    return finalizeNoOmission(
+      explanation,
+      activeAssessment?.actual_move?.uci,
+      activeAssessment?.best_move?.uci,
+      uiText.no_engine_omission
+    );
+  }
+
   root.querySelector("[data-explanation-generate]")?.addEventListener(
     "click",
     async () => {
@@ -2444,11 +2433,12 @@ function initializeAnalysis() {
           model: profile.model,
           fingerprint: explanationFingerprint(payload, profile),
         };
-        renderExplanation(result.explanation, meta);
+        const explanation = result.explanation;
+        renderExplanation(explanation, meta);
         if (activeResult) {
           activeResult = {
             ...activeResult,
-            explanation: result.explanation,
+            explanation,
             explanationMeta: meta,
           };
           await persistPosition("complete", activeResult);

@@ -6,7 +6,7 @@ LLM Providers, release regressions, and verification limits.
 
 ## Automated gates
 
-- `uv run pytest -q`: 364 passed (final integrated suite).
+- `uv run pytest -q`: 369 passed (final integrated suite).
 - `uv run mypy`: src, tests, and scripts; no issues.
 - JavaScript syntax checks: `node --check` on all changed ES modules.
 - CI installs and exercises Chromium, Firefox, and WebKit Playwright runtimes.
@@ -32,7 +32,13 @@ LLM Providers, release regressions, and verification limits.
   unavailable, the run uses the documented win-probability fallback, marks
   evidence as `Estimated`, reports `Degraded` Turning Points, exposes the
   possible-decisive 15-point rule, and avoids fabricated draw probability or a
-  three-component Turning Point score.
+  three-component Turning Point score. Estimated runs strip native WDL from the
+  cached and re-normalized Candidate Lines before selecting a Ply or generating
+  an Explanation, so native and estimated evidence are never mixed.
+- Primary classification uses the unrounded loss with floating-point noise
+  snapped at six decimals; the one-decimal `loss_pct` remains display data.
+  A sole legal move keeps its real `win_after_S` component while forcing
+  `loss_pct` to zero and emitting Normal + Best.
 - PGN comments retain `[%eval ...]`, `[%cpl ...]`, and standard NAGs while adding
   Move class, tags, Turning Point, win-rate loss, mate-loss diagnostics, and the
   detailed Explanation when enabled.
@@ -60,13 +66,15 @@ LLM Providers, release regressions, and verification limits.
 
 ## Detailed Explanations
 
-- Every Key Ply detail view exposes an explicit Explanation action. Non-Key
-  Plies and Stale results cannot generate prose.
+- Every Key Ply detail view exposes an explicit Explanation action and shows
+  deterministic before/after Evaluation, WDL or win probability, mate state,
+  Candidate Lines, and structured facts. Non-Key Plies and Stale results cannot
+  generate prose.
 - Valid responses require concise Summary, Best move rationale, Missed
   opportunities, Consequences, and Uncertainty; Alternatives is optional and
   grounded in supplied candidates. When the actual move equals Best, the
-  response must explicitly state that no engine-detected move-level omission was
-  found.
+  displayed Missed opportunities field is replaced with the localized
+  deterministic no-engine-omission statement, regardless of Provider prose.
 - Provider consent, credential unlocking, Reasoning dialects, cancellation,
   localized statuses, and token usage remain intact. Raw Provider reasoning is
   discarded and never stored or exported.

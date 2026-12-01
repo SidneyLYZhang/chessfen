@@ -417,7 +417,6 @@ def _game_payload(game: chess.pgn.Game) -> dict[str, object]:
         before = board.fen()
         side = "white" if board.turn == chess.WHITE else "black"
         number = board.fullmove_number
-        is_forced = board.legal_moves.count() == 1
         san = board.san(move)
         board.push(move)
         after = board.fen()
@@ -432,7 +431,6 @@ def _game_payload(game: chess.pgn.Game) -> dict[str, object]:
                 "uci": move.uci(),
                 "before_fen": before,
                 "after_fen": after,
-                "is_forced": is_forced,
             }
         )
     return {

@@ -17,15 +17,6 @@ ANALYSIS_DEPTH = 18
 ANALYSIS_MULTIPV = 3
 
 ScoreKind: TypeAlias = Literal["cp", "mate"]
-MoveQuality: TypeAlias = Literal[
-    "best",
-    "excellent",
-    "good",
-    "inaccuracy",
-    "mistake",
-    "blunder",
-    "forced",
-]
 MoveClass: TypeAlias = Literal["normal", "inaccuracy", "mistake", "blunder"]
 WDLStatus: TypeAlias = Literal["native", "estimated"]
 TurningLevel: TypeAlias = Literal[
@@ -36,9 +27,9 @@ TurningLevel: TypeAlias = Literal[
     "degraded",
 ]
 AnalysisTag: TypeAlias = Literal["best", "great", "miss"]
+KeyReason: TypeAlias = Literal["move_quality", "turning_point"]
 
 _MATE_SCORE = 100_000
-_MATE_CPL = 1000
 
 _PIECE_ROLES = {
     chess.PAWN: "pawn",
@@ -205,7 +196,6 @@ class CandidateLine:
 
 @dataclass(frozen=True)
 class MoveAssessment:
-    quality: MoveQuality
     cpl: int | None
     mate_loss: bool
     best_move: LineMove
@@ -244,10 +234,9 @@ class MoveAssessmentV2:
     mate_after_S: int | None
     second_best_loss_pct: float | None
     is_key: bool
-    key_reasons: tuple[str, ...]
+    key_reasons: tuple[KeyReason, ...]
     cpl: int | None
     mate_loss: bool
-    is_forced: bool
     only_legal_move: bool
     best_move: LineMove
     actual_move: LineMove
@@ -577,23 +566,7 @@ def evaluation_transition(
     return abs(after.value - before.value), False
 
 
-def _move_quality(cpl: int, is_forced: bool) -> MoveQuality:
-    if is_forced:
-        return "forced"
-    if cpl <= 10:
-        return "best"
-    if cpl <= 30:
-        return "excellent"
-    if cpl <= 70:
-        return "good"
-    if cpl <= 150:
-        return "inaccuracy"
-    if cpl <= 300:
-        return "mistake"
-    return "blunder"
-
-
-def assess_position(
+def _assess_position_base(
     fen: str,
     actual_value: str,
     before_candidates: list[CandidateInput],
@@ -618,7 +591,6 @@ def assess_position(
 
     if terminal is not None and terminal.kind == "checkmate":
         assessment = MoveAssessment(
-            quality=_move_quality(0, is_forced),
             cpl=0,
             mate_loss=False,
             best_move=before_lines[0].moves[0],
@@ -645,9 +617,7 @@ def assess_position(
         actual_evaluation,
         root.turn == chess.WHITE,
     )
-    quality_cpl = cpl if cpl is not None else _MATE_CPL
     assessment = MoveAssessment(
-        quality=_move_quality(quality_cpl, is_forced),
         cpl=cpl,
         mate_loss=mate_loss,
         best_move=before_lines[0].moves[0],
@@ -698,6 +668,10 @@ def _move_class(loss_pct: float) -> MoveClass:
     if loss_pct < 15.0:
         return "mistake"
     return "blunder"
+
+
+def _snap_loss(value: float) -> float:
+    return round(value, 6)
 
 
 def _mover_cp(evaluation: Evaluation | None, mover_is_white: bool) -> int | None:
@@ -771,16 +745,16 @@ def assess_position_v2(
     before_candidates: list[CandidateInput],
     after_candidates: list[CandidateInput],
     *,
-    previous_opponent_quality: str | None = None,
+    previous_opponent_quality: MoveClass | None = None,
 ) -> tuple[tuple[CandidateLine, ...], MoveAssessmentV2]:
-    before_lines, legacy = assess_position(
+    before_lines, base = _assess_position_base(
         fen, actual_value, before_candidates, after_candidates
     )
     root = parse_analysis_fen(fen)
     mover_is_white = root.turn == chess.WHITE
     after_lines = (
-        candidate_lines(legacy.actual_move.fen, after_candidates)
-        if legacy.terminal is None
+        candidate_lines(base.actual_move.fen, after_candidates)
+        if base.terminal is None
         else ()
     )
     source = line_wdl_status(before_lines)
@@ -800,24 +774,24 @@ def assess_position_v2(
                 after_lines[0], not mover_is_white
             )
             actual_win = 1.0 - after_win
-    elif legacy.terminal is not None and legacy.terminal.kind == "checkmate":
+    elif base.terminal is not None and base.terminal.kind == "checkmate":
         mover_won = (
-            (legacy.terminal.winner == "white") == mover_is_white
+            (base.terminal.winner == "white") == mover_is_white
         )
         actual_win = 1.0 if mover_won else 0.0
-    elif legacy.terminal is not None:
+    elif base.terminal is not None:
         actual_win = 0.0
     else:
         raise AnalysisInputError("invalid_candidate_line")
 
     loss_raw = max(0.0, (best_win - actual_win) * 100.0)
     loss_pct = round(loss_raw, 1)
-    if legacy.is_forced:
-        actual_win = best_win
+    if base.is_forced:
         loss_raw = 0.0
         loss_pct = 0.0
-    move_class = _move_class(loss_pct)
-    is_best = legacy.actual_move.uci == legacy.best_move.uci
+    loss_for_class = _snap_loss(loss_raw)
+    move_class = _move_class(loss_for_class)
+    is_best = base.actual_move.uci == base.best_move.uci
     tags: list[AnalysisTag] = []
     if is_best:
         tags.append("best")
@@ -827,15 +801,19 @@ def assess_position_v2(
         second_win = line_win_probability(
             before_lines[1], mover_is_white
         )
-        second_best_loss = round(
-            max(0.0, (best_win - second_win) * 100.0), 1
+        second_best_loss_raw = max(
+            0.0, (best_win - second_win) * 100.0
         )
-        if is_best and second_best_loss >= 10.0:
+        second_best_loss = round(second_best_loss_raw, 1)
+        if (
+            is_best
+            and _snap_loss(second_best_loss_raw) >= 10.0
+        ):
             tags.append("great")
 
     if (
         previous_opponent_quality in {"mistake", "blunder"}
-        and loss_pct >= 10.0
+        and loss_for_class >= 10.0
     ):
         tags.append("miss")
 
@@ -845,13 +823,13 @@ def assess_position_v2(
             if wdl_after is None:
                 raise AnalysisInputError("wdl_source_mismatch")
             mover_wdl_after = wdl_after.reversed()
-        elif legacy.terminal is not None and legacy.terminal.kind == "checkmate":
+        elif base.terminal is not None and base.terminal.kind == "checkmate":
             mover_wdl_after = (
                 WDL(1.0, 0.0, 0.0)
-                if (legacy.terminal.winner == "white") == mover_is_white
+                if (base.terminal.winner == "white") == mover_is_white
                 else WDL(0.0, 0.0, 1.0)
             )
-        elif legacy.terminal is not None:
+        elif base.terminal is not None:
             mover_wdl_after = WDL(0.0, 1.0, 0.0)
         else:
             raise AnalysisInputError("invalid_candidate_line")
@@ -859,11 +837,11 @@ def assess_position_v2(
         if wdl_before is None:
             raise AnalysisInputError("wdl_source_mismatch")
         turning_score, turning_level, possible = _native_turning_point(
-            legacy.best_evaluation,
-            legacy.actual_evaluation,
+            base.best_evaluation,
+            base.actual_evaluation,
             wdl_before,
             mover_wdl_after,
-            legacy.terminal,
+            base.terminal,
         )
         wdl_before_out = wdl_before.as_tuple()
         wdl_after_out = mover_wdl_after.as_tuple()
@@ -871,24 +849,24 @@ def assess_position_v2(
         turning_score = None
         possible = (
             _mate_state_changed(
-                legacy.best_evaluation,
-                legacy.actual_evaluation,
-                legacy.terminal,
+                base.best_evaluation,
+                base.actual_evaluation,
+                base.terminal,
             )
-            or loss_pct >= 15.0
+            or loss_for_class >= 15.0
         )
         turning_level = "degraded"
         wdl_before_out = None
         wdl_after_out = None
 
-    best_cp = _mover_cp(legacy.best_evaluation, mover_is_white)
-    after_cp = _mover_cp(legacy.actual_evaluation, mover_is_white)
+    best_cp = _mover_cp(base.best_evaluation, mover_is_white)
+    after_cp = _mover_cp(base.actual_evaluation, mover_is_white)
     delta_cp = (
         abs(after_cp - best_cp)
         if best_cp is not None and after_cp is not None
         else None
     )
-    key_reasons: list[str] = []
+    key_reasons: list[KeyReason] = []
     if move_class in {"mistake", "blunder"}:
         key_reasons.append("move_quality")
     if turning_level in {"light", "significant", "decisive"} or possible:
@@ -913,23 +891,22 @@ def assess_position_v2(
         eval_before_cp_S=best_cp,
         eval_after_cp_S=after_cp,
         mate_before_S=_mover_mate(
-            legacy.best_evaluation, mover_is_white
+            base.best_evaluation, mover_is_white
         ),
         mate_after_S=_mover_mate(
-            legacy.actual_evaluation, mover_is_white
+            base.actual_evaluation, mover_is_white
         ),
         second_best_loss_pct=second_best_loss,
         is_key=bool(key_reasons),
         key_reasons=tuple(key_reasons),
-        cpl=legacy.cpl,
-        mate_loss=legacy.mate_loss,
-        is_forced=legacy.is_forced,
-        only_legal_move=legacy.is_forced,
-        best_move=legacy.best_move,
-        actual_move=legacy.actual_move,
-        best_evaluation=legacy.best_evaluation,
-        actual_evaluation=legacy.actual_evaluation,
-        terminal=legacy.terminal,
+        cpl=base.cpl,
+        mate_loss=base.mate_loss,
+        only_legal_move=base.is_forced,
+        best_move=base.best_move,
+        actual_move=base.actual_move,
+        best_evaluation=base.best_evaluation,
+        actual_evaluation=base.actual_evaluation,
+        terminal=base.terminal,
         metadata=AnalysisMetadata(
             schema_version=ANALYSIS_SCHEMA_VERSION,
             rules_version=ANALYSIS_RULES_VERSION,
