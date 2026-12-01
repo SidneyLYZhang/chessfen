@@ -1605,8 +1605,16 @@ function initializeAnalysis() {
       activeResult?.summaryMeta || activeResult?.explanationMeta || null;
     return {
       engine: root.dataset.engineVersion || "Stockfish 19",
-      depth: SEARCH_DEPTH,
-      multipv: Math.max(3, analysisSettings.multipv),
+      depth: activeResult?.engine?.depth ?? SEARCH_DEPTH,
+      multipv:
+        activeResult?.engine?.engine_multipv ??
+        Math.max(3, analysisSettings.multipv),
+      display_lines:
+        activeResult?.engine?.display_multipv ??
+        analysisSettings.multipv,
+      schema_version: activeResult?.schemaVersion ?? SCHEMA_VERSION,
+      rules_version: activeResult?.rulesVersion || RULES_VERSION,
+      wdl_status: activeResult?.wdlStatus || null,
       resource: analysisSettings.resource,
       provider:
         meta?.provider || profile?.provider || exportText.not_available,
@@ -1640,6 +1648,24 @@ function initializeAnalysis() {
       profile.audience === activeResult.summaryMeta.audience
       ? activeResult.summaryExplanation
       : null;
+  }
+
+  function positionAssessmentExport() {
+    if (!activeAssessment) return null;
+    const evaluation =
+      activeAssessment.actual_evaluation ||
+      activeAssessment.best_evaluation;
+    if (!evaluation) return null;
+    return {
+      move_class: activeAssessment.move_class,
+      tags: activeAssessment.tags || [],
+      score_kind: evaluation.kind,
+      score_value: evaluation.value,
+      cpl: activeAssessment.cpl,
+      loss_pct: activeAssessment.loss_pct,
+      turning_level: activeAssessment.turning_level,
+      mate_loss: activeAssessment.mate_loss,
+    };
   }
 
   function positionComment(includeExplanations) {
@@ -1677,6 +1703,18 @@ function initializeAnalysis() {
         fen: activePosition.fen,
         include_explanations: includeExplanations,
         comment: positionComment(includeExplanations),
+        assessment: positionAssessmentExport(),
+        schema_version: activeResult.schemaVersion,
+        rules_version: activeResult.rulesVersion,
+        wdl_status: activeResult.wdlStatus,
+        engine_version: root.dataset.engineVersion || "Stockfish 19",
+        depth: activeResult.engine?.depth ?? SEARCH_DEPTH,
+        engine_multipv:
+          activeResult.engine?.engine_multipv ??
+          Math.max(3, analysisSettings.multipv),
+        display_lines:
+          activeResult.engine?.display_multipv ??
+          analysisSettings.multipv,
         candidates: lines.map((line) => ({
           rank: line.rank,
           score_kind: line.evaluation.kind,
@@ -1701,7 +1739,12 @@ function initializeAnalysis() {
       : { ...activeResult, explanation: null };
     const markdown = buildPositionMarkdown({
       text: exportText,
-      qualityLabels: messages.moveClasses,
+      qualityLabels: {
+        ...messages.moveClasses,
+        normal: root.dataset.labelNormalClass,
+        ...messages.tags,
+        ...messages.turnings,
+      },
       inputFen: activePosition.fen,
       result,
       assessment: activeAssessment,

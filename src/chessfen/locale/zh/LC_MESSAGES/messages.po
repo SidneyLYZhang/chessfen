@@ -1432,6 +1432,27 @@ msgstr "替代方案"
 msgid "Uncertainty"
 msgstr "不确定性"
 
+msgid "Schema version"
+msgstr "Schema 版本"
+
+msgid "Rules version"
+msgstr "规则版本"
+
+msgid "WDL evidence"
+msgstr "WDL 证据"
+
+msgid "Native"
+msgstr "原生"
+
+msgid "Estimated"
+msgstr "估算"
+
+msgid "Key Ply details"
+msgstr "关键半步详情"
+
+msgid "Displayed Candidate Lines"
+msgstr "显示的候选变化数"
+
 msgid "Export could not be generated."
 msgstr "无法生成导出。"
 

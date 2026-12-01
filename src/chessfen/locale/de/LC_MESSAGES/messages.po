@@ -1421,7 +1421,7 @@ msgid "Consequences"
 msgstr "Konsequenzen"
 
 msgid "Explain this Key Ply"
-msgstr "Diesen Schlüssel-Halbzug erklären"
+msgstr "Diesen Schlüssel-Ply erklären"
 
 msgid "Why"
 msgstr "Warum"
@@ -1431,6 +1431,27 @@ msgstr "Alternativen"
 
 msgid "Uncertainty"
 msgstr "Unsicherheit"
+
+msgid "Schema version"
+msgstr "Schema-Version"
+
+msgid "Rules version"
+msgstr "Regelversion"
+
+msgid "WDL evidence"
+msgstr "WDL-Evidenz"
+
+msgid "Native"
+msgstr "Nativ"
+
+msgid "Estimated"
+msgstr "Geschätzt"
+
+msgid "Key Ply details"
+msgstr "Details zum Schlüssel-Ply"
+
+msgid "Displayed Candidate Lines"
+msgstr "Angezeigte Kandidatenlinien"
 
 msgid "Export could not be generated."
 msgstr "Export konnte nicht erstellt werden."

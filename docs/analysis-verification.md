@@ -1,16 +1,75 @@
 # Analysis release verification
 
-Date: 2026-11-26
-Scope: Analysis workbench, settings, LLM Providers, exports, and regressions.
+Date: 2026-12-01
+Scope: Unified Analysis workspace, schema v2 assessments, exports, settings,
+LLM Providers, release regressions, and verification limits.
 
 ## Automated gates
 
-- `uv run pytest -q`: 316 passed (final integrated suite).
+- `uv run pytest -q`: 364 passed (final integrated suite).
 - `uv run mypy`: src, tests, and scripts; no issues.
 - JavaScript syntax checks: `node --check` on all changed ES modules.
 - CI installs and exercises Chromium, Firefox, and WebKit Playwright runtimes.
 - Existing unit, shell, brand, public API, PGN, Rendering, Recognition, Admin, and
   Docker/static smoke gates remain part of CI.
+- Focused export tests cover schema/rule mismatch rejection, Normal badge
+  omission, standard NAGs, native and estimated Markdown provenance, Key Ply
+  details, Explanation privacy, and three-language downloads.
+
+## Schema v2 assessment and evidence
+
+- Analysis responses and both PGN export requests declare
+  `schema_version: 2` and `rules_version: wdl-2026-11-27`; stale schema/rule
+  payloads are rejected.
+- Primary Move Assessment is `Normal`, `Inaccuracy`, `Mistake`, or `Blunder`.
+  `Best`, `Great`, and `Miss` are optional tags; `Normal` produces no PGN
+  quality badge, and no compatibility adapter restores the old seven classes.
+- `Great` requires Best plus at least a 10-point win-probability gap over the
+  second candidate. `Miss` is available only in Game Analysis, when the previous
+  opponent Ply was a Mistake or Blunder and the current loss is at least 10
+  points; standalone Position Analysis never infers Miss.
+- Native Stockfish WDL is used only when the whole run is native. If it is
+  unavailable, the run uses the documented win-probability fallback, marks
+  evidence as `Estimated`, reports `Degraded` Turning Points, exposes the
+  possible-decisive 15-point rule, and avoids fabricated draw probability or a
+  three-component Turning Point score.
+- PGN comments retain `[%eval ...]`, `[%cpl ...]`, and standard NAGs while adding
+  Move class, tags, Turning Point, win-rate loss, mate-loss diagnostics, and the
+  detailed Explanation when enabled.
+- Position PGN writes the deterministic Move Assessment, tags, Turning Point,
+  CPL, win-rate loss, and mate-loss diagnostics to the root comment even when
+  generated Explanations are omitted.
+- PGN and Markdown downloads include engine version, fixed depth, engine
+  MultiPV, displayed Candidate Lines, WDL source, schema, and rules. Markdown
+  also includes Key Ply details and the complete detailed Explanation contract.
+
+## Unified workspace and Stale behavior
+
+- `/analysis` exposes Position and Game sources with separate input drafts and
+  exactly one current result carrying a visible source label.
+- Editing a draft away from the analyzed input marks the displayed result
+  Stale; it remains readable but cannot generate new Explanations or summaries
+  until reanalyzed.
+- Restoring a workspace never mixes a saved result with different engine/WDL
+  settings. Incompatible results are discarded while drafts and compatible
+  presentation settings are preserved.
+- Explanations whose cache fingerprint no longer matches the source, actual
+  move, deterministic facts, schema/rules, engine/WDL configuration,
+  Provider/model, presentation, or Prompt version are excluded from the UI and
+  from PGN/Markdown exports.
+
+## Detailed Explanations
+
+- Every Key Ply detail view exposes an explicit Explanation action. Non-Key
+  Plies and Stale results cannot generate prose.
+- Valid responses require concise Summary, Best move rationale, Missed
+  opportunities, Consequences, and Uncertainty; Alternatives is optional and
+  grounded in supplied candidates. When the actual move equals Best, the
+  response must explicitly state that no engine-detected move-level omission was
+  found.
+- Provider consent, credential unlocking, Reasoning dialects, cancellation,
+  localized statuses, and token usage remain intact. Raw Provider reasoning is
+  discarded and never stored or exported.
 
 ## Localization
 
@@ -34,8 +93,8 @@ Automated checks cover:
 - accessible workbench tabs (`role="tablist"`, roving `tabindex`, Arrow/Home/End
   keys, labelled `tabpanel`s) for Plies, Candidate Lines, and Explanations;
 - the Evaluation graph as an accessible group with labelled per-Ply hit targets;
-- keyboard activation of Game Analysis, text Move quality labels plus Evaluation
-  in addition to color;
+- keyboard activation of Game Analysis, text Move Assessment/tag badges plus
+  Evaluation in addition to color;
 - no horizontal page overflow at a 390×844 mobile viewport in English,
   Chinese, and German;
 - once Analysis results exist, the mobile single-column order is board-first,
@@ -127,29 +186,45 @@ Provider calls.
 ## Performance
 
 Required accepted scenario: ordinary four-core desktop, current stable Chrome,
-multithreaded lite, Standard preset, MultiPV three, 60-Ply Game, under 150
+multithreaded lite, fixed depth 18, engine MultiPV three, 60-Ply Game, under 150
 seconds.
 
 - Multithreaded lite is enabled on isolated Analysis documents and verified by
   a real Emscripten pthread handshake and search.
-- Multithreaded 60-Ply measurement on 2026-11-26:
+- The retired 2026-11-26 `standard` preset capped each search with
+  `movetime 2000`; its 107.41-second result is retained only as history and is
+  not directly comparable to the current fixed-depth run without `movetime`.
+- Multithreaded 60-Ply measurement on 2026-12-01:
   - Browser: Playwright Chromium 159.0.8154.6.
   - Platform: Windows AMD64, 24 logical CPUs; `crossOriginIsolated: true`;
     lite engine configured with four threads.
-  - Runtime label: `Lite · multithreaded · standard`.
-  - Standard preset, MultiPV three.
-  - Elapsed analysis time: **107.41 seconds**, below 150 seconds.
-  - The exact documented ordinary four-core desktop hardware was not available;
-    this host exposes 24 logical CPUs and the engine is capped at four threads.
+  - Runtime label: `multithreaded · depth 18`.
+  - Fixed depth 18, engine MultiPV three, displayed Candidate Lines three,
+    no `movetime` cap.
+  - Elapsed analysis time: **597.63 seconds**.
+  - Target status: **NOT MET** on this host. The documented 150-second
+    reference target was measured under the retired 2000 ms `movetime` cap and
+    is not achievable here with uncapped fixed depth 18. The exact documented
+    ordinary four-core desktop hardware was also unavailable; this host exposes
+    24 logical CPUs and the engine is capped at four threads.
 - Cancellation measurement from the same run, using an in-page MutationObserver:
-  - UI "Stopping…" feedback after the cancel action: **0.4 ms** (target 500 ms).
-  - Engine stop to cancelled state: **0.7 ms** (target ordinarily 2 seconds).
+  - UI "Stopping…" feedback after the cancel action: **0.99 ms** (target 500 ms).
+  - Engine stop to cancelled state: **1.61 ms** (target ordinarily 2 seconds).
 
 Command:
 
 ```sh
-uv run python scripts/benchmark_analysis.py --plies 60 --timeout 600
+uv run python scripts/benchmark_analysis.py --plies 60 --timeout 900
 ```
+
+## Known performance gap
+
+The fixed-depth 60-Ply run on 2026-12-01 completed in **597.63 seconds**,
+missing the documented 150-second reference target. The earlier 107.41-second
+measurement used the retired `standard` preset's 2000 ms `movetime` cap, while
+the accepted schema v2 configuration now requires uncapped `depth 18` searches.
+No depth or `movetime` compromise was applied in this ticket; the gap is
+recorded for owner decision.
 
 ## Unmet external checks / blockers
 
@@ -167,3 +242,6 @@ uv run python scripts/benchmark_analysis.py --plies 60 --timeout 600
    cancellation, Provider dialects, recovery, accessibility, and all locales are
    not repeated per engine. Mobile Safari is the external blocker for that engine
    family.
+7. The benchmark host exposes 24 logical CPUs with the engine capped at four
+   threads; the documented ordinary four-core desktop and a separately installed
+   stable Chrome were not available for comparison.

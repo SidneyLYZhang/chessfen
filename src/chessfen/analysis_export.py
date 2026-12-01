@@ -10,6 +10,7 @@ from chessfen.analysis import (
     MoveClass,
     ScoreKind,
     TurningLevel,
+    WDLStatus,
     parse_analysis_fen,
 )
 from chessfen.errors import CodedError
@@ -20,10 +21,22 @@ _MOVE_CLASS_NAGS: dict[str, int] = {
     "mistake": 2,
     "blunder": 4,
 }
+_METADATA_PREFIX = "ChessFEN Analysis:"
 
 
 class ExportError(CodedError):
     pass
+
+
+@dataclass(frozen=True)
+class ExportMetadata:
+    schema_version: int
+    rules_version: str
+    wdl_status: WDLStatus | None
+    engine_version: str
+    depth: int
+    engine_multipv: int
+    display_lines: int
 
 
 @dataclass(frozen=True)
@@ -63,6 +76,20 @@ def _clamp_comment(value: str) -> str:
     return text.replace("{", "(").replace("}", ")")
 
 
+def _metadata_comment(metadata: ExportMetadata) -> str:
+    wdl_status = metadata.wdl_status or "not available"
+    return _clamp_comment(
+        f"{_METADATA_PREFIX} "
+        f"schema {metadata.schema_version}; "
+        f"rules {metadata.rules_version}; "
+        f"WDL evidence {wdl_status}; "
+        f"{metadata.engine_version}; "
+        f"depth {metadata.depth}; "
+        f"MultiPV {metadata.engine_multipv}; "
+        f"Candidate Lines {metadata.display_lines}."
+    )
+
+
 def _evaluation_tag(kind: ScoreKind, value: int) -> str:
     if kind == "mate":
         return f"#-{abs(value)}" if value < 0 else f"#{value}"
@@ -80,7 +107,10 @@ def _annotation_comment(
         parts.append(f"[%cpl {annotation.cpl}]")
     if annotation.loss_pct is not None:
         parts.append(f"Win-rate loss: {annotation.loss_pct:.1f}%.")
-    parts.append(f"Move class: {annotation.move_class.capitalize()}.")
+    if annotation.move_class != "normal":
+        parts.append(
+            f"Move class: {annotation.move_class.capitalize()}."
+        )
     if annotation.tags:
         parts.append(
             "Tags: "
@@ -114,9 +144,15 @@ def annotated_game_pgn(
     annotations: list[PlyAnnotation],
     *,
     include_explanations: bool,
+    metadata: ExportMetadata,
 ) -> str:
     games = load_games(pgn_text)
     game = select_game(games, game_index)
+    metadata_comment = _metadata_comment(metadata)
+    if _METADATA_PREFIX not in (game.comment or ""):
+        game.comment = " ".join(
+            part for part in [game.comment, metadata_comment] if part
+        )
     nodes: dict[int, chess.pgn.ChildNode] = {}
     node: chess.pgn.GameNode = game
     for ply, _move in enumerate(game.mainline_moves(), start=1):
@@ -153,6 +189,8 @@ def position_pgn(
     comment: str | None,
     *,
     include_explanations: bool,
+    metadata: ExportMetadata,
+    assessment: PlyAnnotation | None = None,
 ) -> str:
     board = parse_analysis_fen(fen)
     game = chess.pgn.Game()
@@ -170,8 +208,14 @@ def position_pgn(
             "Result": "*",
         }
     )
+    comments = [_metadata_comment(metadata)]
+    if assessment is not None:
+        comments.append(
+            _annotation_comment(assessment, include_explanations=False)
+        )
     if include_explanations and comment:
-        game.comment = _clamp_comment(comment)
+        comments.append(_clamp_comment(comment))
+    game.comment = " ".join(comments)
 
     for candidate in candidates:
         line_board = board.copy(stack=False)

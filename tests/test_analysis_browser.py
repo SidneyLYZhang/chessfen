@@ -5928,6 +5928,9 @@ def test_browser_game_exports_pgn_and_markdown(
     exported = chess.pgn.read_game(io.StringIO(pgn_content))
     assert exported is not None
     assert exported.headers["Event"] == "Export"
+    assert "ChessFEN Analysis: schema 2" in (exported.comment or "")
+    assert "rules wdl-2026-11-27" in (exported.comment or "")
+    assert "WDL evidence native" in (exported.comment or "")
     first = exported.next()
     assert first is not None
     assert first.san() == "e4"
@@ -5946,6 +5949,14 @@ def test_browser_game_exports_pgn_and_markdown(
     assert "# ChessFEN Game Analysis" in markdown
     assert "## Input PGN" in markdown
     assert "## Mainline evaluation" in markdown
+    assert "## Key Ply details" in markdown
+    assert "### 1. e4" in markdown
+    assert "**Win-rate loss:** 20.0%" in markdown
+    assert "**Turning Point:** Decisive" in markdown
+    assert "**Key Ply:** Yes" in markdown
+    assert "**Schema version:** 2" in markdown
+    assert "**Rules version:** wdl-2026-11-27" in markdown
+    assert "**WDL evidence:** Native" in markdown
     assert "## Candidate Lines" in markdown
     candidate_section = markdown.split("## Candidate Lines", 1)[1].split(
         "## Provenance", 1
@@ -5966,6 +5977,62 @@ def test_browser_game_exports_pgn_and_markdown(
     expect(page.locator("[data-game-export-status]")).to_contain_text(
         "Export ready."
     )
+    page.unroute("**/tools/analysis/game/results", game_results)
+
+
+def test_browser_exports_estimated_evidence_and_degraded_turning(
+    browser_page: Page, live_analysis_url: str
+) -> None:
+    page = browser_page
+    fake_analysis = _single_ply_game_analysis()
+    fake_analysis["wdl_status"] = "estimated"
+    assessment = fake_analysis["plies"][0]["assessment"]
+    assessment["metadata"]["wdl_status"] = "estimated"
+    assessment["wdl_before_S"] = None
+    assessment["wdl_after_S"] = None
+    assessment["turning_score"] = None
+    assessment["turning_level"] = "degraded"
+    assessment["possible_decisive_turn"] = True
+
+    def game_results(route) -> None:
+        route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps(fake_analysis),
+        )
+
+    page.route("**/tools/analysis/game/results", game_results)
+    page.goto(f"{live_analysis_url}/tools/analysis/pgn")
+    page.locator("#pgn").fill('[White "A"]\n[Black "B"]\n\n1. e4 *')
+    page.get_by_role("button", name="Parse PGN").click()
+    page.get_by_role("button", name="Open Game").click()
+    page.wait_for_load_state("load")
+    page.wait_for_selector("[data-game-root][data-game-ready='true']")
+    page.get_by_role("button", name="Start Game Analysis").click()
+    expect(page.locator("[data-game-status]")).to_contain_text(
+        "Analysis complete", timeout=30_000
+    )
+
+    with page.expect_download() as download_info:
+        page.locator("[data-game-export-pgn]").click()
+    pgn_content = Path(download_info.value.path()).read_text(encoding="utf-8")
+    exported = chess.pgn.read_game(io.StringIO(pgn_content))
+    assert exported is not None
+    assert "WDL evidence estimated" in (exported.comment or "")
+    first = exported.next()
+    assert first is not None
+    assert "Turning Point: Degraded." in (first.comment or "")
+    assert "Move class: Blunder." in (first.comment or "")
+
+    with page.expect_download() as download_info:
+        page.locator("[data-game-export-markdown]").click()
+    markdown = Path(download_info.value.path()).read_text(encoding="utf-8")
+    assert "**WDL evidence:** Estimated" in markdown
+    assert "**Turning Point:** Degraded" in markdown
+    assert "**Possible decisive change:** Yes" in markdown
+    assert "**WDL before:**" not in markdown
+    for legacy in ("Excellent", "Good", "Forced", "Brilliant"):
+        assert legacy not in markdown
     page.unroute("**/tools/analysis/game/results", game_results)
 
 
@@ -6009,6 +6076,9 @@ def test_browser_markdown_export_is_localized(
     assert heading in markdown
     for fragment in {
         "en": [
+            "**Schema version:** 2",
+            "**Rules version:** wdl-2026-11-27",
+            "**WDL evidence:** Native",
             "**Engine:** Stockfish 19",
             "**Search depth:** 18",
             "**MultiPV:** 3",
@@ -6016,6 +6086,9 @@ def test_browser_markdown_export_is_localized(
             "**Model:** Not available",
         ],
         "zh": [
+            "**Schema 版本:** 2",
+            "**规则版本:** wdl-2026-11-27",
+            "**WDL 证据:** 原生",
             "**引擎:** Stockfish 19",
             "**搜索深度:** 18",
             "**MultiPV:** 3",
@@ -6023,6 +6096,9 @@ def test_browser_markdown_export_is_localized(
             "**模型:** 暂无",
         ],
         "de": [
+            "**Schema-Version:** 2",
+            "**Regelversion:** wdl-2026-11-27",
+            "**WDL-Evidenz:** Nativ",
             "**Engine:** Stockfish 19",
             "**Suchtiefe:** 18",
             "**MultiPV:** 3",
@@ -6036,8 +6112,69 @@ def test_browser_markdown_export_is_localized(
         page.locator("[data-game-export-pgn]").click()
     pgn_content = Path(download_info.value.path()).read_text(encoding="utf-8")
     assert "sk-" not in pgn_content
+    assert "ChessFEN Analysis: schema 2" in pgn_content
     assert "Move class: Blunder." in pgn_content
     page.unroute("**/tools/analysis/game/results", game_results)
+
+
+def test_browser_position_pgn_export_includes_move_assessment(
+    browser_page: Page, live_analysis_url: str
+) -> None:
+    page = browser_page
+    _route_fake_key_assessment(page)
+    page.goto(f"{live_analysis_url}/analysis")
+    page.locator("#analysis-fen").fill(_START_FEN)
+    page.locator("#analysis-move").fill("e4")
+    page.get_by_role("button", name="Start analysis").click()
+    expect(page.locator("[data-analysis-status]")).to_contain_text(
+        "Analysis complete", timeout=30_000
+    )
+    with page.expect_download() as download_info:
+        page.locator("[data-position-export-pgn]").click()
+    pgn_content = Path(download_info.value.path()).read_text(encoding="utf-8")
+    exported = chess.pgn.read_game(io.StringIO(pgn_content))
+    assert exported is not None
+    comment = exported.comment or ""
+    assert "ChessFEN Analysis: schema 2" in comment
+    assert "WDL evidence native" in comment
+    assert "Candidate Lines 3" in comment
+    assert "[%eval -0.80]" in comment
+    assert "Win-rate loss: 20.0%." in comment
+    assert "Move class: Blunder." in comment
+    assert "Turning Point: Decisive." in comment
+
+    with page.expect_download() as download_info:
+        page.locator("[data-position-export-markdown]").click()
+    markdown = Path(download_info.value.path()).read_text(encoding="utf-8")
+    assert "**Move class:** Blunder" in markdown
+    assert "**Win-rate loss:** 20.0%" in markdown
+    assert "**Turning Point:** Decisive" in markdown
+    assert "**Displayed Candidate Lines:** 3" in markdown
+
+
+def test_browser_terminal_position_exports_without_wdl_evidence(
+    browser_page: Page, live_analysis_url: str
+) -> None:
+    page = browser_page
+    page.goto(f"{live_analysis_url}/analysis")
+    page.locator("#analysis-fen").fill(_CHECKMATE_FEN)
+    page.get_by_role("button", name="Start analysis").click()
+    expect(page.locator("[data-analysis-status]")).to_contain_text(
+        "Analysis complete", timeout=30_000
+    )
+    with page.expect_download() as download_info:
+        page.locator("[data-position-export-pgn]").click()
+    pgn_content = Path(download_info.value.path()).read_text(encoding="utf-8")
+    exported = chess.pgn.read_game(io.StringIO(pgn_content))
+    assert exported is not None
+    assert "ChessFEN Analysis: schema 2" in (exported.comment or "")
+    assert "WDL evidence not available" in (exported.comment or "")
+
+    with page.expect_download() as download_info:
+        page.locator("[data-position-export-markdown]").click()
+    markdown = Path(download_info.value.path()).read_text(encoding="utf-8")
+    assert "**Schema version:** 2" in markdown
+    assert "**WDL evidence:** Not available" in markdown
 
 
 def test_browser_position_exports_pgn_and_markdown(
@@ -6059,6 +6196,7 @@ def test_browser_position_exports_pgn_and_markdown(
     assert exported.headers["SetUp"] == "1"
     assert exported.headers["FEN"] == _START_FEN
     assert exported.board().fen() == _START_FEN
+    assert "ChessFEN Analysis: schema 2" in (exported.comment or "")
     assert exported.next() is not None
     assert len(exported.variations) == 3
 
@@ -6068,6 +6206,9 @@ def test_browser_position_exports_pgn_and_markdown(
     assert "# ChessFEN Position Analysis" in markdown
     assert "## Input Full FEN" in markdown
     assert _START_FEN in markdown
+    assert "**Schema version:** 2" in markdown
+    assert "**Rules version:** wdl-2026-11-27" in markdown
+    assert "**WDL evidence:** Native" in markdown
     assert "## Candidate Lines" in markdown
     assert "Stockfish 19" in markdown
     assert "sk-" not in markdown

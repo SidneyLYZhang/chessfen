@@ -11,6 +11,7 @@ from chessfen.analysis_export import (
     CandidateExport,
     ExportError,
     ExportExplanation,
+    ExportMetadata,
     PlyAnnotation,
     annotated_game_pgn,
     position_pgn,
@@ -19,6 +20,15 @@ from chessfen.analysis_export import (
 _EN = {"Accept-Language": "en"}
 _ORIGIN = {"Origin": "http://testserver"}
 _START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+_METADATA = ExportMetadata(
+    schema_version=2,
+    rules_version="wdl-2026-11-27",
+    wdl_status="native",
+    engine_version="Stockfish 19",
+    depth=18,
+    engine_multipv=3,
+    display_lines=3,
+)
 _PGN = """[Event "Original"]
 [Site "Local"]
 [White "Alice"]
@@ -77,10 +87,16 @@ def test_game_export_preserves_source_and_attaches_annotations() -> None:
             ),
         ],
         include_explanations=True,
+        metadata=_METADATA,
     )
     game = _read_game(content)
     assert game.headers["Event"] == "Original"
     assert game.headers["White"] == "Alice"
+    assert "schema 2" in (game.comment or "")
+    assert "rules wdl-2026-11-27" in (game.comment or "")
+    assert "WDL evidence native" in (game.comment or "")
+    assert "depth 18" in (game.comment or "")
+    assert "MultiPV 3" in (game.comment or "")
     assert len(game.variations) == 2
     assert game.variations[1].san() == "d4"
     first = game.next()
@@ -88,7 +104,7 @@ def test_game_export_preserves_source_and_attaches_annotations() -> None:
     assert first.san() == "e4"
     assert "Original first move" in (first.comment or "")
     assert "[%eval 0.20]" in (first.comment or "")
-    assert "Move class: Normal." in (first.comment or "")
+    assert "Move class: Normal." not in (first.comment or "")
     assert "Tags: Best." in (first.comment or "")
     assert "Central pressure." in (first.comment or "")
     assert (
@@ -135,6 +151,7 @@ def test_game_export_uses_standard_nags_for_each_move_class() -> None:
             PlyAnnotation(6, "normal", "cp", 0),
         ],
         include_explanations=False,
+        metadata=_METADATA,
     )
     game = _read_game(content)
     node = game.next()
@@ -172,12 +189,13 @@ def test_game_export_selects_one_game_and_can_omit_explanations() -> None:
             )
         ],
         include_explanations=False,
+        metadata=_METADATA,
     )
     game = _read_game(content)
     assert game.headers["Event"] == "Second"
     assert game.headers["White"] == "Carol"
     assert "Central pressure." not in content
-    assert "Move class: Normal." in content
+    assert "Move class: Normal." not in content
     assert "Alice" not in content
 
 
@@ -197,6 +215,7 @@ def test_game_export_rejects_invalid_ply_and_comment_braces() -> None:
                 )
             ],
             include_explanations=True,
+            metadata=_METADATA,
         )
     content = annotated_game_pgn(
         _PGN,
@@ -220,6 +239,7 @@ def test_game_export_rejects_invalid_ply_and_comment_braces() -> None:
             )
         ],
         include_explanations=True,
+        metadata=_METADATA,
     )
     assert "braces } here" not in content
     assert "braces ) here" in content
@@ -244,6 +264,7 @@ def test_position_export_uses_fen_setup_and_legal_variations() -> None:
         ],
         "Position summary.",
         include_explanations=True,
+        metadata=_METADATA,
     )
     game = _read_game(content)
     assert game.headers["SetUp"] == "1"
@@ -255,7 +276,39 @@ def test_position_export_uses_fen_setup_and_legal_variations() -> None:
     assert len(game.variations) == 2
     assert game.variations[1].san() == "d4"
     assert "Position summary." in (game.comment or "")
+    assert "schema 2" in (game.comment or "")
+    assert "rules wdl-2026-11-27" in (game.comment or "")
+    assert "WDL evidence native" in (game.comment or "")
     assert "#1 0.30" in (first.comment or "")
+
+
+def test_position_export_includes_assessment_and_provenance() -> None:
+    content = position_pgn(
+        _START_FEN,
+        [],
+        None,
+        include_explanations=False,
+        metadata=_METADATA,
+        assessment=PlyAnnotation(
+            ply=1,
+            move_class="blunder",
+            score_kind="cp",
+            score_value=-80,
+            tags=("miss",),
+            cpl=100,
+            loss_pct=20.0,
+            turning_level="decisive",
+        ),
+    )
+    game = _read_game(content)
+    comment = game.comment or ""
+    assert "schema 2" in comment
+    assert "Candidate Lines 3" in comment
+    assert "[%eval -0.80]" in comment
+    assert "Win-rate loss: 20.0%." in comment
+    assert "Move class: Blunder." in comment
+    assert "Tags: Miss." in comment
+    assert "Turning Point: Decisive." in comment
 
 
 def test_position_export_rejects_illegal_candidate_line() -> None:
@@ -272,6 +325,7 @@ def test_position_export_rejects_illegal_candidate_line() -> None:
             ],
             None,
             include_explanations=False,
+            metadata=_METADATA,
         )
 
 
@@ -282,6 +336,13 @@ def test_export_routes_require_origin_and_forbid_extra_fields(
         "pgn": _PGN,
         "game_index": 0,
         "include_explanations": False,
+        "schema_version": 2,
+        "rules_version": "wdl-2026-11-27",
+        "wdl_status": "native",
+        "engine_version": "Stockfish 19",
+        "depth": 18,
+        "engine_multipv": 3,
+        "display_lines": 3,
         "annotations": [
             {
                 "ply": 1,
@@ -306,8 +367,17 @@ def test_export_routes_require_origin_and_forbid_extra_fields(
     )
     assert response.status_code == 200
     content = response.json()["content"]
-    assert "Move class: Normal." in content
+    assert "Move class: Normal." not in content
     assert "Tags: Best." in content
+    assert "schema 2" in content
+    assert "rules wdl-2026-11-27" in content
+    mismatch = client.post(
+        "/tools/analysis/export/game/pgn",
+        json={**payload, "schema_version": 1},
+        headers={**_EN, **_ORIGIN},
+    )
+    assert mismatch.status_code == 400
+    assert mismatch.json() == {"error": {"code": "invalid_export"}}
     secret = {**payload, "api_key": "sk-secret"}
     rejected = client.post(
         "/tools/analysis/export/game/pgn",
@@ -316,3 +386,44 @@ def test_export_routes_require_origin_and_forbid_extra_fields(
     )
     assert rejected.status_code == 422
     assert "sk-secret" not in rejected.text
+
+
+def test_position_export_route_declares_schema_and_rejects_mismatch(
+    client: TestClient,
+) -> None:
+    payload = {
+        "fen": _START_FEN,
+        "include_explanations": False,
+        "comment": None,
+        "schema_version": 2,
+        "rules_version": "wdl-2026-11-27",
+        "wdl_status": "native",
+        "engine_version": "Stockfish 19",
+        "depth": 18,
+        "engine_multipv": 3,
+        "display_lines": 3,
+        "candidates": [],
+    }
+    response = client.post(
+        "/tools/analysis/export/position/pgn",
+        json=payload,
+        headers={**_EN, **_ORIGIN},
+    )
+    assert response.status_code == 200
+    assert "schema 2" in response.json()["content"]
+    terminal_payload = {**payload}
+    terminal_payload.pop("wdl_status")
+    terminal = client.post(
+        "/tools/analysis/export/position/pgn",
+        json=terminal_payload,
+        headers={**_EN, **_ORIGIN},
+    )
+    assert terminal.status_code == 200
+    assert "WDL evidence not available" in terminal.json()["content"]
+    mismatch = client.post(
+        "/tools/analysis/export/position/pgn",
+        json={**payload, "rules_version": "legacy"},
+        headers={**_EN, **_ORIGIN},
+    )
+    assert mismatch.status_code == 400
+    assert mismatch.json() == {"error": {"code": "invalid_export"}}

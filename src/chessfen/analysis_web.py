@@ -20,6 +20,7 @@ from chessfen.analysis import (
     ScoreKind,
     TurningLevel,
     WDL,
+    WDLStatus,
     analyze_position,
     assess_position_v2,
     candidate_lines,
@@ -30,7 +31,9 @@ from chessfen.analysis import (
 )
 from chessfen.analysis_export import (
     CandidateExport,
+    ExportError,
     ExportExplanation,
+    ExportMetadata,
     PlyAnnotation,
     annotated_game_pgn,
     position_pgn,
@@ -122,6 +125,16 @@ class ExportExplanationRequest(BaseModel):
     uncertainty: str = Field(max_length=4000)
 
 
+class ExportProvenanceRequest(BaseModel):
+    schema_version: int = Field(ge=1)
+    rules_version: str = Field(max_length=100)
+    wdl_status: WDLStatus | None = None
+    engine_version: str = Field(max_length=100)
+    depth: int = Field(ge=0, le=200)
+    engine_multipv: int = Field(ge=1, le=5)
+    display_lines: int = Field(ge=1, le=5)
+
+
 class PlyAnnotationRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -137,7 +150,7 @@ class PlyAnnotationRequest(BaseModel):
     explanation: ExportExplanationRequest | None = None
 
 
-class GamePgnExportRequest(BaseModel):
+class GamePgnExportRequest(ExportProvenanceRequest):
     model_config = ConfigDict(extra="forbid")
 
     pgn: str = Field(max_length=PGN_MAX_BYTES)
@@ -157,12 +170,26 @@ class PositionCandidateRequest(BaseModel):
     moves: list[str] = Field(min_length=1, max_length=64)
 
 
-class PositionPgnExportRequest(BaseModel):
+class PositionAssessmentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    move_class: MoveClass
+    tags: list[AnalysisTag] = Field(default_factory=list, max_length=4)
+    score_kind: ScoreKind
+    score_value: int = Field(ge=-100_000, le=100_000)
+    cpl: int | None = Field(default=None, ge=0)
+    loss_pct: float | None = Field(default=None, ge=0, le=100)
+    turning_level: TurningLevel | None = None
+    mate_loss: bool = False
+
+
+class PositionPgnExportRequest(ExportProvenanceRequest):
     model_config = ConfigDict(extra="forbid")
 
     fen: str = Field(max_length=200)
     include_explanations: bool = True
     comment: str | None = Field(default=None, max_length=20_000)
+    assessment: PositionAssessmentRequest | None = None
     candidates: list[PositionCandidateRequest] = Field(
         default_factory=list, max_length=5
     )
@@ -520,12 +547,35 @@ def analysis_game_results(
     return _json_response(asdict(analysis))
 
 
+def _export_metadata(
+    payload: ExportProvenanceRequest,
+) -> ExportMetadata:
+    if (
+        payload.schema_version != ANALYSIS_SCHEMA_VERSION
+        or payload.rules_version != ANALYSIS_RULES_VERSION
+    ):
+        raise ExportError("invalid_export")
+    return ExportMetadata(
+        schema_version=payload.schema_version,
+        rules_version=payload.rules_version,
+        wdl_status=payload.wdl_status,
+        engine_version=payload.engine_version,
+        depth=payload.depth,
+        engine_multipv=payload.engine_multipv,
+        display_lines=payload.display_lines,
+    )
+
+
 @router.post("/analysis/export/game/pgn")
 def analysis_export_game_pgn(
     request: Request, payload: GamePgnExportRequest
 ) -> JSONResponse:
     if not _is_same_origin(request):
         return analysis_error("invalid_origin", status_code=403)
+    try:
+        metadata = _export_metadata(payload)
+    except ExportError:
+        return analysis_error("invalid_export")
     annotations = [
         PlyAnnotation(
             ply=item.ply,
@@ -558,6 +608,7 @@ def analysis_export_game_pgn(
             payload.game_index,
             annotations,
             include_explanations=payload.include_explanations,
+            metadata=metadata,
         )
     except ValueError:
         return analysis_error("invalid_export")
@@ -575,6 +626,10 @@ def analysis_export_position_pgn(
 ) -> JSONResponse:
     if not _is_same_origin(request):
         return analysis_error("invalid_origin", status_code=403)
+    try:
+        metadata = _export_metadata(payload)
+    except ExportError:
+        return analysis_error("invalid_export")
     candidates = [
         CandidateExport(
             rank=item.rank,
@@ -584,12 +639,29 @@ def analysis_export_position_pgn(
         )
         for item in payload.candidates
     ]
+    assessment = (
+        PlyAnnotation(
+            ply=1,
+            move_class=payload.assessment.move_class,
+            tags=tuple(payload.assessment.tags),
+            score_kind=payload.assessment.score_kind,
+            score_value=payload.assessment.score_value,
+            cpl=payload.assessment.cpl,
+            loss_pct=payload.assessment.loss_pct,
+            turning_level=payload.assessment.turning_level,
+            mate_loss=payload.assessment.mate_loss,
+        )
+        if payload.assessment is not None
+        else None
+    )
     try:
         content = position_pgn(
             payload.fen,
             candidates,
             payload.comment,
             include_explanations=payload.include_explanations,
+            metadata=metadata,
+            assessment=assessment,
         )
     except ValueError:
         return analysis_error("invalid_export")

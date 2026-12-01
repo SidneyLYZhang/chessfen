@@ -21,6 +21,8 @@ from playwright.sync_api import Page, sync_playwright
 from chessfen.app import create_app
 from chessfen.settings import Settings
 
+TARGET_SECONDS = 150
+
 
 @dataclass(frozen=True)
 class BenchmarkResult:
@@ -32,6 +34,8 @@ class BenchmarkResult:
     cross_origin_isolated: bool
     engine_runtime: str
     analysis_seconds: float
+    target_seconds: int
+    within_target: bool
     cancel_feedback_ms: float
     engine_stop_ms: float
 
@@ -107,15 +111,40 @@ def _wait_for_text(page: Page, selector: str, text: str, timeout: int) -> None:
     )
 
 
-def _configure_standard(page: Page, base_url: str) -> None:
+def _configure_lite_multipv(page: Page, base_url: str) -> None:
     page.goto(f"{base_url}/tools/analysis")
     page.evaluate(
         """() => localStorage.setItem(
           "chessfen.analysis.settings.v1",
-          JSON.stringify({ preset: "standard", multipv: 3, resource: "lite" })
+          JSON.stringify({ multipv: 3, resource: "lite" })
         )"""
     )
     page.reload()
+
+
+def _wait_for_game_completion(
+    page: Page, started: float, timeout_seconds: int
+) -> None:
+    deadline = time.monotonic() + timeout_seconds
+    last_report = started
+    export = page.locator("[data-game-export-pgn]")
+    while True:
+        if export.is_visible():
+            return
+        now = time.monotonic()
+        if now - last_report >= 5:
+            status = page.locator("[data-game-status]").inner_text().strip()
+            print(
+                f"{now - started:.1f}s: {status or '(no status)'}",
+                flush=True,
+            )
+            last_report = now
+        if now >= deadline:
+            status = page.locator("[data-game-status]").inner_text().strip()
+            raise RuntimeError(
+                f"Game analysis timed out at status: {status or '(none)'}"
+            )
+        time.sleep(0.5)
 
 
 def run_benchmark(plies: int, timeout_seconds: int) -> BenchmarkResult:
@@ -129,7 +158,7 @@ def run_benchmark(plies: int, timeout_seconds: int) -> BenchmarkResult:
                 page = context.new_page()
                 page.set_default_timeout(timeout_seconds * 1000)
                 page.on("dialog", lambda dialog: dialog.accept())
-                _configure_standard(page, base_url)
+                _configure_lite_multipv(page, base_url)
                 isolated = page.evaluate(
                     """() => ({
                       crossOriginIsolated: window.crossOriginIsolated,
@@ -146,8 +175,9 @@ def run_benchmark(plies: int, timeout_seconds: int) -> BenchmarkResult:
                 )
                 started = time.monotonic()
                 page.get_by_role("button", name="Start Game Analysis").click()
+                _wait_for_game_completion(page, started, timeout_seconds)
                 page.locator("[data-game-export-pgn]").wait_for(
-                    state="visible", timeout=timeout_seconds * 1000
+                    state="visible", timeout=30_000
                 )
                 analysis_seconds = time.monotonic() - started
                 engine_runtime = page.locator(
@@ -228,6 +258,8 @@ def run_benchmark(plies: int, timeout_seconds: int) -> BenchmarkResult:
             and bool(isolated["sharedArrayBuffer"]),
             engine_runtime=engine_runtime,
             analysis_seconds=analysis_seconds,
+            target_seconds=TARGET_SECONDS,
+            within_target=analysis_seconds <= TARGET_SECONDS,
             cancel_feedback_ms=cancel_feedback_ms,
             engine_stop_ms=engine_stop_ms,
         )

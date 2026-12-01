@@ -1,5 +1,11 @@
 # 国际象棋着法评价与关键转折整合计算方案
 
+> 实现状态（2026-12-01）：本文是最初的设计方案。实际 ChessFEN 实现固定
+> `depth 18`，引擎 MultiPV 至少为 3（页面展示数可独立选择），不实现
+> `Brilliant` 标签；优先使用 Native WDL，若整轮无法取得 Native WDL 则使用
+> 统一估算回退并标记 `degraded`。术语、最终规则和已知验证限制以
+> `CONTEXT.md` 与 `docs/analysis-verification.md` 为准。
+
 
 
 基于 Stockfish 的 `UCI_ShowWDL` 输出，同时计算“着法质量”和“关键转折”，并输出结构化结果。  
@@ -15,7 +21,7 @@
    - **着法质量**回答：这步相对引擎最佳着法损失了多少胜率？
    - **关键转折**回答：走棋前后，胜/和/负概率分布是否发生结构性变化？
 3. **优先使用 WDL**：`UCI_ShowWDL=true` 时，Stockfish 的 `wdl` 字段从**走棋方视角**给出胜/和/负概率，单位为千分比。  
-4. **特殊标签是启发式叠加**：`Best`、`Brilliant`、`Great`、`Miss` 不替代基础分类，只作为附加标签。
+4. **特殊标签是启发式叠加**：`Best`、`Great`、`Miss` 不替代基础分类，只作为附加标签；不实现 `Brilliant`。
 
 ---
 
@@ -23,10 +29,10 @@
 
 ```text
 setoption name UCI_ShowWDL value true
-setoption name MultiPV value 1
+setoption name MultiPV value 3
 ```
 
-推荐固定搜索条件，例如：
+MultiPV 至少为 3，以便同时保留 Best、第二候选比较和 Great 判定；页面展示的 Candidate Lines 数量可以单独选择。推荐固定搜索条件，例如：
 
 ```text
 go depth 18
@@ -193,30 +199,9 @@ if P == B:
     tags.append("Best")
 ```
 
-### 6.2 `Brilliant`
+### 6.2 `Brilliant`（不实现）
 
-简化条件：
-
-```text
-if (P == B or loss_pct <= 1.0)
-   and is_sacrifice(F, P)
-   and win_after_S >= 0.50:
-       tags.append("Brilliant")
-```
-
-其中：
-
-```text
-win_after_S = L_O
-```
-
-`is_sacrifice` 简化定义：
-
-```text
-material_after_S - material_before_S <= -100
-```
-
-即从走棋方视角，主动净损失至少一个兵的子力价值。兵值建议：兵=100，马/象=300，车=500，后=900。
+未实现，也不作为 UI 或导出标签。实现只保留 `Best`、`Great`、`Miss`，避免用启发式弃子判断制造额外语义。
 
 ### 6.3 `Great`
 
@@ -244,7 +229,7 @@ if previous_opponent_move_class in ("Mistake", "Blunder")
 ## 7. 推荐伪代码
 
 ```python
-def analyze_position(fen, depth=18, multipv=1):
+def analyze_position(fen, depth=18, multipv=3):
     # 返回 bestmove, cp, mate, wdl
     # wdl 从 side-to-move 视角，归一化到 0~1
     return bestmove, cp, mate, (w, d, l)
@@ -253,11 +238,11 @@ def analyze_game_step(F, P, depth=18):
     S_is_white = is_white_to_move(F)
 
     # 1. 分析当前局面 F
-    B, cp_F, mate_F, (W_F, D_F, L_F) = analyze_position(F, depth, multipv=1)
+    B, cp_F, mate_F, (W_F, D_F, L_F) = analyze_position(F, depth, multipv=3)
 
     # 2. 走实际着法 P
     F_P = make_move(F, P)
-    _, cp_O, mate_O, (W_O, D_O, L_O) = analyze_position(F_P, depth, multipv=1)
+    _, cp_O, mate_O, (W_O, D_O, L_O) = analyze_position(F_P, depth, multipv=3)
 
     # 3. 转换到走棋方 S 视角
     w_after_S = L_O
@@ -312,7 +297,7 @@ def analyze_game_step(F, P, depth=18):
     else:
         turning_level = "非转折"
 
-    # 8. 可选特殊标签：Brilliant / Great / Miss
+    # 8. 可选特殊标签：Best / Great / Miss
     # 按第 6 节规则叠加
 
     return {
@@ -359,8 +344,7 @@ def analyze_game_step(F, P, depth=18):
 | 参数               | 推荐值 | 说明                     |
 | ------------------ | ------:| ------------------------ |
 | `ENGINE_DEPTH`     | 18     | 可改为固定节点数         |
-| `MULTIPV_MAIN`     | 1      | 主分析                   |
-| `MULTIPV_GREAT`    | 3      | 可选，用于 `Great`       |
+| `MULTIPV_MAIN`     | 3      | 至少 3，用于 Best/Great 比较 |
 | `WDL_UNIT`         | 1000   | Stockfish `wdl` 为千分比 |
 | `INACCURACY_PCT`   | 5.0    | Lichess 阈值             |
 | `MISTAKE_PCT`      | 10.0   | Lichess 阈值             |
@@ -371,8 +355,6 @@ def analyze_game_step(F, P, depth=18):
 | `CP_LIGHT`         | 30     | 轻度转折 cp 门槛         |
 | `CP_SIGNIFICANT`   | 50     | 显著转折 cp 门槛         |
 | `CP_DECISIVE`      | 100    | 决定性转折 cp 门槛       |
-| `SACRIFICE_CP`     | 100    | 弃子判定净损失门槛       |
-| `WIN_AFTER_MIN`    | 0.50   | `Brilliant` 要求走后不差 |
 
 ---
 
@@ -392,13 +374,15 @@ def analyze_game_step(F, P, depth=18):
 \text{loss\_pct} = \max(0,\ \text{Win\%}_{\text{best}} - \text{Win\%}_{\text{played},S})
 \]
 
-3. 转折判断退化为单维胜率变化，无法计算三分量 \(S_{\text{turn}}\)，建议标记：
+3. 转折判断退化为单维胜率变化，无法计算三分量 \(S_{\text{turn}}\)，实现标记：
 
 ```text
-turning_level = "降级判断"
+turning_level = "degraded"
 ```
 
-并设置更高门槛，例如胜率下降 \(\ge 15\) 个百分点才标记为“可能决定性转折”。
+并设置更高门槛：胜率下降 \(\ge 15\) 个百分点时标记
+`possible_decisive_turn = true`。估算模式不伪造 draw 概率，也不输出
+伪三分量转折分数。
 
 ---
 
@@ -408,7 +392,7 @@ turning_level = "降级判断"
 2. **固定搜索条件**：对 \(F\) 和 \(F_P\) 使用相同深度或节点数，否则 `loss_pct` 可能包含搜索噪声。
 3. **WDL 单位**：Stockfish 的 `wdl` 通常是千分比，例如 `wdl 145 780 75` 表示 `14.5% / 78.0% / 7.5%`。
 4. **着法质量与转折独立输出**：一步 `Blunder` 不一定是转折；一步 `Inaccuracy` 也可能是决定性转折。
-5. **特殊标签可关闭**：`Brilliant`、`Great`、`Miss` 是启发式规则，建议作为附加信息，不影响主分类。
+5. **特殊标签可关闭**：`Best`、`Great`、`Miss` 是启发式规则，建议作为附加信息，不影响主分类；不实现 `Brilliant`。
 6. **引擎版本影响 WDL 校准**：不同 Stockfish 版本、NNUE 网络和时间控制可能影响 WDL 数值，建议在工具中记录引擎版本和搜索参数。
 
 ---
@@ -418,4 +402,4 @@ turning_level = "降级判断"
 1. 先实现 `UCI_ShowWDL` 解析与视角转换。
 2. 实现 `loss_pct` + Lichess 四类分类。
 3. 实现 \(S_{\text{turn}}\) + `delta_cp` 的转折分级。
-4. 最后叠加 `Best`、`Brilliant`、`Great`、`Miss` 标签。
+4. 最后叠加 `Best`、`Great`、`Miss` 标签。

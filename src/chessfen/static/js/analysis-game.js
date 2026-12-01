@@ -944,8 +944,14 @@ function initializeGameAnalysis() {
       white: exportText.white,
       black: exportText.black,
       engine: root.dataset.engineVersion || "Stockfish 19",
-      depth: SEARCH_DEPTH,
-      multipv: Math.max(3, analysisSettings.multipv),
+      depth: analysis?.depth ?? SEARCH_DEPTH,
+      multipv:
+        analysis?.engine_multipv ??
+        Math.max(3, analysisSettings.multipv),
+      display_lines: analysisSettings.multipv,
+      schema_version: analysis?.schema_version ?? null,
+      rules_version: analysis?.rules_version || null,
+      wdl_status: analysis?.wdl_status || null,
       resource: analysisSettings.resource,
       provider:
         storedMeta?.provider || profile?.provider || exportText.not_available,
@@ -1032,6 +1038,13 @@ function initializeGameAnalysis() {
         pgn: selectedPgn || fallbackPgn,
         game_index: selectedPgn ? 0 : fallbackIndex,
         include_explanations: includeExplanations,
+        schema_version: analysis.schema_version,
+        rules_version: analysis.rules_version,
+        wdl_status: analysis.wdl_status,
+        engine_version: root.dataset.engineVersion || "Stockfish 19",
+        depth: analysis.depth,
+        engine_multipv: analysis.engine_multipv,
+        display_lines: analysisSettings.multipv,
         annotations: exportAnnotations(
           includeExplanations,
           validExplanations
@@ -1065,6 +1078,7 @@ function initializeGameAnalysis() {
       text: exportText,
       qualityLabels: {
         ...qualityLabels,
+        ...turningLabels,
         normal: root.dataset.labelNormalClass,
         ...tagLabels,
         key: labels.key,
