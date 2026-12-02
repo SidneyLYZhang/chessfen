@@ -405,7 +405,13 @@ def test_export_routes_require_origin_and_forbid_extra_fields(
     omitted = {
         key: value
         for key, value in payload.items()
-        if key not in {"time_budget_ms", "time_capped_count"}
+        if key
+        not in {
+            "time_budget_ms",
+            "reached_depth_min",
+            "reached_depth_max",
+            "time_capped_count",
+        }
     }
     missing = client.post(
         "/tools/analysis/export/game/pgn",
@@ -415,6 +421,7 @@ def test_export_routes_require_origin_and_forbid_extra_fields(
     assert missing.status_code == 200
     omitted_content = missing.json()["content"]
     assert "Time budget not available" in omitted_content
+    assert "Reached depth not available" in omitted_content
     assert "Time-capped positions not available" in omitted_content
 
 

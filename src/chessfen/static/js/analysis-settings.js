@@ -5,6 +5,7 @@ import { loadLlmProfile } from "/static/js/analysis-llm.js";
 import {
   ANALYSIS_DEPTH,
   DEFAULT_TIME_BUDGET_MS,
+  TIME_BUDGET_OPTIONS,
   UNLIMITED_TIME_BUDGET,
   normalizeTimeBudget,
 } from "/static/js/analysis-config.js";
@@ -39,7 +40,7 @@ export function loadAnalysisSettings() {
   };
 }
 
-function saveSettings(settings) {
+export function saveAnalysisSettings(settings) {
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
   } catch (error) {
@@ -58,6 +59,27 @@ export function bindAnalysisSettings(root, onChange, beforeChange = null) {
   const provenance = root.querySelector("[data-engine-provenance]");
   const uiText = readMessages("ui-message");
   let settings = loadAnalysisSettings();
+
+  function paintBudgetOptions() {
+    if (!timeBudget) {
+      return;
+    }
+    const values = [
+      ...TIME_BUDGET_OPTIONS.map(String),
+      UNLIMITED_TIME_BUDGET,
+    ];
+    timeBudget.replaceChildren(
+      ...values.map((value) => {
+        const option = document.createElement("option");
+        option.value = value;
+        option.textContent =
+          value === UNLIMITED_TIME_BUDGET
+            ? root.dataset.budgetUnlimited || "Unlimited"
+            : `${value} ms`;
+        return option;
+      })
+    );
+  }
 
   function paint() {
     multipv.value = String(settings.multipv);
@@ -95,7 +117,7 @@ export function bindAnalysisSettings(root, onChange, beforeChange = null) {
       return;
     }
     settings = next;
-    saveSettings(settings);
+    saveAnalysisSettings(settings);
     paint();
     onChange?.(settings);
   }
@@ -103,6 +125,7 @@ export function bindAnalysisSettings(root, onChange, beforeChange = null) {
   multipv.addEventListener("change", changed);
   resource.addEventListener("change", changed);
   timeBudget?.addEventListener("change", changed);
+  paintBudgetOptions();
   paint();
   return { current: () => settings };
 }
@@ -114,6 +137,7 @@ function initializeAnalysisSettings() {
   if (!root) return;
   const uiText = readMessages("ui-message");
   const isPositionPage = Boolean(document.querySelector("[data-analysis-root]"));
+  const isGamePage = Boolean(document.querySelector("[data-game-root]"));
   const profileSummary = document.querySelector(
     "[data-llm-config-summary]"
   );
@@ -130,7 +154,7 @@ function initializeAnalysisSettings() {
   bindAnalysisSettings(
     root,
     (settings) => {
-      if (isPositionPage) {
+      if (isPositionPage || isGamePage) {
         window.dispatchEvent(
           new CustomEvent("chessfen:analysis-settings-changed", {
             detail: settings,

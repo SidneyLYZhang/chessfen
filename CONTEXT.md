@@ -114,6 +114,10 @@ _Avoid_: treating the configured depth ceiling as proof that search completed to
 The provenance state of a result whose finite time budget stopped search before the configured depth ceiling. Unlimited searches and searches that reach the ceiling are not Time-capped. A Position result reports the state of its root search, matching its Reached depth.
 _Avoid_: "incomplete" without the budget cause, "degraded" (reserved for estimated Turning Point evidence)
 
+**Game search summary**:
+The aggregate Reached-depth range and Time-capped Position count across all searched Positions in a Game. It deliberately spans multiple Position searches and is only reported at Game level.
+_Avoid_: treating a Game search summary as one Position's Reached depth, using it as a substitute for per-Ply metadata
+
 **Key Ply**:
 A Ply that is either a Mistake, a Blunder, a Light, Significant, or Decisive Turning Point, or an estimated-WDL Ply with a possible decisive change. Key Ply is a navigation and Explanation selection concept, not an additional Move Assessment class.
 _Avoid_: "interesting move" without selection criteria, treating every Key Ply as a Turning Point

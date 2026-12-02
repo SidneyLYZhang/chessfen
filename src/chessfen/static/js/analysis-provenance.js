@@ -27,10 +27,11 @@ export function formatDepthRange(minimum, maximum, unavailable = "") {
   return `${minimum}-${maximum}`;
 }
 
-export function searchSummary(plies = []) {
-  const reachedDepths = plies
-    .map((ply) => ply.assessment?.metadata?.reached_depth)
-    .filter((value) => Number.isInteger(value));
+export function completedSearchSummary(completed = []) {
+  const searched = completed.filter(
+    (entry) => entry && Number.isInteger(entry.reachedDepth)
+  );
+  const reachedDepths = searched.map((entry) => entry.reachedDepth);
   return {
     reached_depth_min: reachedDepths.length
       ? Math.min(...reachedDepths)
@@ -38,19 +39,31 @@ export function searchSummary(plies = []) {
     reached_depth_max: reachedDepths.length
       ? Math.max(...reachedDepths)
       : null,
-    time_capped_count: plies.filter(
-      (ply) => ply.assessment?.metadata?.time_capped
+    time_capped_count: searched.filter(
+      (entry) => entry.timeCapped
     ).length,
-    position_count: plies.length,
+    position_count: searched.length,
   };
 }
 
-export function provenanceComplete(provenance) {
-  return Boolean(
-    provenance &&
-      provenance.time_budget_ms !== undefined &&
-      provenance.reached_depth_min !== undefined &&
-      provenance.reached_depth_max !== undefined &&
-      Number.isInteger(provenance.time_capped_count)
-  );
+export function searchProvenanceParts({
+  engine,
+  resource,
+  runtime,
+  depth,
+  engineMultipv,
+  timeBudget,
+  labels,
+}) {
+  return [
+    engine,
+    resource,
+    runtime,
+    `${labels.depth} ${depth}`,
+    `MultiPV ${engineMultipv}`,
+    `${labels.time_budget} ${formatTimeBudget(timeBudget, {
+      unlimited: labels.unlimited,
+      unavailable: labels.not_available,
+    })}`,
+  ];
 }

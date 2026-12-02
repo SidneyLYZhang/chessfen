@@ -26,6 +26,7 @@ from chessfen.settings import Settings
 TARGET_SECONDS = 150
 DEFAULT_DEPTH = 16
 DEFAULT_TIME_BUDGET_MS = 2000
+COMPARISON_DEPTH = 18
 DEFAULT_SCENARIO = (
     f"depth{DEFAULT_DEPTH}-budget{DEFAULT_TIME_BUDGET_MS}"
 )
@@ -40,9 +41,24 @@ class Scenario:
 
 
 MATRIX_SCENARIOS = (
-    Scenario(DEFAULT_SCENARIO, 16, 2000, True),
-    Scenario("depth16-unlimited", 16, None, False),
-    Scenario("depth18-budget2000", 18, 2000, False),
+    Scenario(
+        DEFAULT_SCENARIO,
+        DEFAULT_DEPTH,
+        DEFAULT_TIME_BUDGET_MS,
+        True,
+    ),
+    Scenario(
+        f"depth{DEFAULT_DEPTH}-unlimited",
+        DEFAULT_DEPTH,
+        None,
+        False,
+    ),
+    Scenario(
+        f"depth{COMPARISON_DEPTH}-budget{DEFAULT_TIME_BUDGET_MS}",
+        COMPARISON_DEPTH,
+        DEFAULT_TIME_BUDGET_MS,
+        False,
+    ),
 )
 
 
@@ -466,12 +482,31 @@ def run_matrix(
     return results
 
 
+def _time_budget_argument(value: str) -> int | None:
+    if value.strip().lower() == "unlimited":
+        return None
+    try:
+        budget = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(
+            "expected milliseconds or 'unlimited'"
+        ) from exc
+    if budget <= 0:
+        raise argparse.ArgumentTypeError("budget must be positive")
+    return budget
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--plies", type=int, default=60)
     parser.add_argument("--timeout", type=int, default=900)
     parser.add_argument("--depth", type=int, default=DEFAULT_DEPTH)
-    parser.add_argument("--time-budget", type=int, default=DEFAULT_TIME_BUDGET_MS)
+    parser.add_argument(
+        "--time-budget",
+        type=_time_budget_argument,
+        default=DEFAULT_TIME_BUDGET_MS,
+        help="milliseconds or 'unlimited'",
+    )
     parser.add_argument("--matrix", action="store_true")
     args = parser.parse_args()
     if args.matrix:
@@ -483,12 +518,11 @@ def main() -> None:
         if any(not result["within_target"] for result in target_results):
             raise SystemExit(2)
         return
-    time_budget_ms = None if args.time_budget == 0 else args.time_budget
     result = run_benchmark(
         args.plies,
         args.timeout,
         depth=args.depth,
-        time_budget_ms=time_budget_ms,
+        time_budget_ms=args.time_budget,
     )
     print(json.dumps(result.__dict__, indent=2))
     if result.target_applicable and not result.within_target:

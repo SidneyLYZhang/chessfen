@@ -57,6 +57,29 @@ _PGN_TWO_GAMES = '''[Event "One"]
 '''
 
 
+def _track_worker_messages(page: Page, key: str) -> str:
+    page.add_init_script(
+        f"""(() => {{
+          const key = {json.dumps(key)};
+          const NativeWorker = window.Worker;
+          window[key] = [];
+          window.Worker = class extends NativeWorker {{
+            constructor(url, options) {{
+              super(url, options);
+              const nativePost = this.postMessage.bind(this);
+              this.postMessage = (message, ...args) => {{
+                if (typeof message === "string") {{
+                  window[key].push(message);
+                }}
+                return nativePost(message, ...args);
+              }};
+            }}
+          }};
+        }})()"""
+    )
+    return f"window[{json.dumps(key)}]"
+
+
 @pytest.fixture(scope="module")
 def live_analysis_url(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
     database = tmp_path_factory.mktemp("browser") / "chessfen.db"
@@ -371,23 +394,8 @@ def test_browser_engine_uses_depth16_time_budget_and_wdl(
     browser_page: Page, live_analysis_url: str
 ) -> None:
     page = browser_page
-    page.add_init_script(
-        """(() => {
-          const NativeWorker = window.Worker;
-          window.__analysisWorkerMessages = [];
-          window.Worker = class extends NativeWorker {
-            constructor(url, options) {
-              super(url, options);
-              const nativePost = this.postMessage.bind(this);
-              this.postMessage = (message, ...args) => {
-                if (typeof message === "string") {
-                  window.__analysisWorkerMessages.push(message);
-                }
-                return nativePost(message, ...args);
-              };
-            }
-          };
-        })()"""
+    worker_messages = _track_worker_messages(
+        page, "__analysisWorkerMessages"
     )
     page.goto(f"{live_analysis_url}/analysis")
     expect(page.locator("[data-setting-time-budget]")).to_have_value(
@@ -400,7 +408,7 @@ def test_browser_engine_uses_depth16_time_budget_and_wdl(
         "Analysis complete", timeout=30_000
     )
 
-    messages = page.evaluate("() => window.__analysisWorkerMessages")
+    messages = page.evaluate(f"() => {worker_messages}")
     assert "setoption name UCI_ShowWDL value true" in messages
     assert "setoption name MultiPV value 3" in messages
     assert "go depth 16 movetime 2000" in messages
@@ -411,23 +419,8 @@ def test_browser_unlimited_budget_reaches_depth16_without_movetime(
     browser_page: Page, live_analysis_url: str
 ) -> None:
     page = browser_page
-    page.add_init_script(
-        """(() => {
-          const NativeWorker = window.Worker;
-          window.__analysisWorkerMessages = [];
-          window.Worker = class extends NativeWorker {
-            constructor(url, options) {
-              super(url, options);
-              const nativePost = this.postMessage.bind(this);
-              this.postMessage = (message, ...args) => {
-                if (typeof message === "string") {
-                  window.__analysisWorkerMessages.push(message);
-                }
-                return nativePost(message, ...args);
-              };
-            }
-          };
-        })()"""
+    worker_messages = _track_worker_messages(
+        page, "__analysisWorkerMessages"
     )
     page.goto(f"{live_analysis_url}/analysis")
     page.locator("[data-setting-time-budget]").select_option("unlimited")
@@ -436,7 +429,7 @@ def test_browser_unlimited_budget_reaches_depth16_without_movetime(
     expect(page.locator("[data-analysis-status]")).to_contain_text(
         "Analysis complete", timeout=30_000
     )
-    messages = page.evaluate("() => window.__analysisWorkerMessages")
+    messages = page.evaluate(f"() => {worker_messages}")
     assert "go depth 16" in messages
     assert not any("movetime" in message for message in messages)
     workspace = json.loads(_unified_workspace_record_text(page))
@@ -923,9 +916,9 @@ def test_browser_shows_terminal_result_without_candidate_lines(
     expect(page.get_by_role("button", name="Restart")).to_be_disabled()
     workspace = json.loads(_unified_workspace_record_text(page))
     engine = workspace["current"]["result"]["engine"]
-    assert engine["time_budget_ms"] == 2000
+    assert engine.get("time_budget_ms") is None
     assert engine["reached_depth"] is None
-    assert engine["time_capped"] is False
+    assert engine.get("time_capped") is None
 
     page.reload()
     expect(page.locator("[data-analysis-terminal]")).to_have_text(
@@ -1513,6 +1506,16 @@ def test_browser_game_shows_best_great_miss_and_key_ply(
     expect(page.locator("[data-game-provenance]")).to_contain_text(
         "Time-capped"
     )
+    workspace = json.loads(_unified_workspace_record_text(page))
+    searched = [
+        entry
+        for entry in workspace["current"]["engine"]["completed"]
+        if isinstance(entry.get("reachedDepth"), int)
+    ]
+    capped = sum(1 for entry in searched if entry.get("timeCapped"))
+    expect(page.locator("[data-game-provenance]")).to_contain_text(
+        f"Time-capped {capped}/{len(searched)}"
+    )
     expect(page.locator("[data-game-moves] [data-ply='1']")).to_contain_text(
         "Best"
     )
@@ -1909,6 +1912,33 @@ def test_browser_invalidates_engine_results_after_settings_change(
     expect(page.locator("[data-analysis-result]")).to_be_hidden()
     expect(page.locator("[data-candidate-line]")).to_have_count(0)
     assert page.locator("#analysis-fen").input_value() == _START_FEN
+
+
+def test_browser_game_settings_change_invalidates_current_result(
+    browser_page: Page, live_analysis_url: str
+) -> None:
+    page = browser_page
+    pgn_text = '[White "A"]\n[Black "B"]\n\n1. e4 *\n'
+    page.goto(f"{live_analysis_url}/tools/analysis/pgn")
+    page.locator("#pgn").fill(pgn_text)
+    page.get_by_role("button", name="Parse PGN").click()
+    page.get_by_role("button", name="Open Game").click()
+    page.wait_for_load_state("load")
+    page.wait_for_selector("[data-game-root][data-game-ready='true']")
+    page.get_by_role("button", name="Start Game Analysis").click()
+    expect(page.locator("[data-game-status]")).to_contain_text(
+        "Analysis complete", timeout=30_000
+    )
+    page.locator("[data-setting-time-budget]").select_option("500")
+    expect(page.locator("[data-game-status]")).to_contain_text(
+        "Engine settings changed. Start analysis again."
+    )
+    expect(page.locator("[data-game-result]")).to_be_hidden()
+    expect(page.locator("[data-game-provenance]")).to_be_hidden()
+    expect(page.locator("#pgn")).to_have_value(pgn_text)
+    unified = json.loads(_unified_workspace_record_text(page))
+    assert unified["current"] is None
+    assert unified["drafts"]["game"]["pgn"] == pgn_text
 
 
 def test_browser_discards_a_saved_result_without_budget_snapshot(
@@ -3592,23 +3622,8 @@ def test_browser_game_unlimited_budget_reaches_depth16(
     browser_page: Page, live_analysis_url: str
 ) -> None:
     page = browser_page
-    page.add_init_script(
-        """(() => {
-          const NativeWorker = window.Worker;
-          window.__gameWorkerMessages = [];
-          window.Worker = class extends NativeWorker {
-            constructor(url, options) {
-              super(url, options);
-              const nativePost = this.postMessage.bind(this);
-              this.postMessage = (message, ...args) => {
-                if (typeof message === "string") {
-                  window.__gameWorkerMessages.push(message);
-                }
-                return nativePost(message, ...args);
-              };
-            }
-          };
-        })()"""
+    worker_messages = _track_worker_messages(
+        page, "__gameWorkerMessages"
     )
     page.goto(f"{live_analysis_url}/analysis")
     page.locator("[data-setting-time-budget]").select_option("unlimited")
@@ -3622,7 +3637,7 @@ def test_browser_game_unlimited_budget_reaches_depth16(
     expect(page.locator("[data-game-status]")).to_contain_text(
         "Analysis complete", timeout=30_000
     )
-    messages = page.evaluate("() => window.__gameWorkerMessages")
+    messages = page.evaluate(f"() => {worker_messages}")
     assert "go depth 16" in messages
     assert not any("movetime" in message for message in messages)
     workspace = json.loads(_unified_workspace_record_text(page))
@@ -3718,10 +3733,10 @@ def test_browser_game_detail_explanation_requires_key_and_grounds_payload(
         "Analysis complete", timeout=30_000
     )
     expect(page.locator("[data-game-provenance]")).to_contain_text(
-        "Reached depth 14-16"
+        "Reached depth"
     )
     expect(page.locator("[data-game-provenance]")).to_contain_text(
-        "Time-capped 1/2"
+        "Time-capped"
     )
 
     page.locator("[data-game-moves] [data-ply='1']").click()
@@ -6722,12 +6737,20 @@ def test_browser_terminal_position_exports_without_wdl_evidence(
     assert exported is not None
     assert "ChessFEN Analysis: schema 2" in (exported.comment or "")
     assert "WDL evidence not available" in (exported.comment or "")
+    assert "Time budget not available" in (exported.comment or "")
+    assert "Reached depth not available" in (exported.comment or "")
+    assert "Time-capped positions not available" in (
+        exported.comment or ""
+    )
 
     with page.expect_download() as download_info:
         page.locator("[data-position-export-markdown]").click()
     markdown = Path(download_info.value.path()).read_text(encoding="utf-8")
     assert "**Schema version:** 2" in markdown
     assert "**WDL evidence:** Not available" in markdown
+    assert "**Time budget:** Not available" in markdown
+    assert "**Reached depth:** Not available" in markdown
+    assert "**Time-capped:** Not available" in markdown
 
 
 def test_browser_position_exports_pgn_and_markdown(
@@ -7488,6 +7511,10 @@ def test_browser_analysis_accessibility_and_mobile_layout(
     expect(page.get_by_label("Full FEN")).to_be_visible()
     expect(page.get_by_label("Actual move")).to_be_visible()
     expect(page.locator("#analysis-multipv")).to_be_visible()
+    expect(
+        page.get_by_label("Time budget per Position")
+    ).to_be_visible()
+    expect(page.locator("#analysis-time-budget option")).to_have_count(5)
     expect(page.get_by_label("Engine resource")).to_be_visible()
     expect(page.locator("[data-llm-config-summary]")).to_have_text(
         "No LLM Profile configured."

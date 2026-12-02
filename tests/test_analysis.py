@@ -174,6 +174,7 @@ def test_analysis_workspaces_expose_local_engine_settings(
         page = client.get(path, headers=_EN)
 
         assert 'data-setting-multipv' in page.text, path
+        assert 'data-setting-time-budget' in page.text, path
         assert 'data-setting-resource' in page.text, path
         assert "Stockfish 19 · Lite" in page.text, path
 

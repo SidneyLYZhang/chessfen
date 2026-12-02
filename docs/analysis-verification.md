@@ -7,7 +7,7 @@ verification limits.
 
 ## Automated gates
 
-- `uv run pytest -q`: 376 passed (final integrated suite for #46 review fixes).
+- `uv run pytest -q`: 377 passed (final integrated suite for #43 review fixes).
 - `uv run mypy`: src, tests, and scripts; no issues.
 - JavaScript syntax checks: `node --check` on all changed ES modules.
 - CI installs and exercises Chromium, Firefox, and WebKit Playwright runtimes.
@@ -45,6 +45,12 @@ verification limits.
 - Position Reached depth and Time-capped describe the root search that produced
   the displayed Candidate Lines. The follow-up actual-move search is not merged
   into that root provenance.
+- A Game search summary aggregates every searched Position, including the
+  initial Position and each non-terminal Position after a Ply, rather than only
+  the assessed Plies. A 60-Ply benchmark without a terminal final Position
+  therefore reports 61 searched Positions. A terminal Position that skipped
+  search reports no Reached depth, Time-capped state, or time budget in
+  Position exports.
 - PGN comments retain `[%eval ...]`, `[%cpl ...]`, and standard NAGs while adding
   Move class, tags, Turning Point, win-rate loss, mate-loss diagnostics, and the
   detailed Explanation when enabled.
@@ -102,7 +108,7 @@ verification limits.
 Automated checks cover:
 
 - one level-one heading on the Analysis, settings, and Game pages plus labelled
-  critical controls;
+  critical controls, including the Time budget per Position selector;
 - keyboard-visible focus using the shared `:focus-visible` outline;
 - `role="status"` and `aria-live="polite"` engine status updates;
 - accessible workbench tabs (`role="tablist"`, roving `tabindex`, Arrow/Home/End
@@ -171,8 +177,9 @@ Candidate Lines.
 - Browser network tests confirm Provider requests go only to the confirmed
   HTTPS Base URL and not to ChessFEN same-origin routes.
 - Browser regressions cover Unlimited cancellation, budget-bound Explanation
-  fingerprints, and discarding an old Game Workspace result that lacks a time
-  budget while preserving its PGN draft.
+  fingerprints, in-session Game result invalidation after an engine-setting
+  change, and discarding an old Game Workspace result that lacks a time budget
+  while preserving its PGN draft.
 - Ciphertext-at-rest inspection confirms plaintext API keys are absent from
   localStorage, IndexedDB, Workspace data, console output, and downloads.
 - Raw reasoning is discarded and is absent from pages, Workspace records, PGN,

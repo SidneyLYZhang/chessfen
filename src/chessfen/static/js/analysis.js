@@ -34,10 +34,12 @@ import {
   normalizeTimeBudget,
 } from "/static/js/analysis-config.js";
 import {
-  formatTimeBudget,
-  provenanceComplete,
+  searchProvenanceParts,
 } from "/static/js/analysis-provenance.js";
-import { loadAnalysisSettings } from "/static/js/analysis-settings.js";
+import {
+  loadAnalysisSettings,
+  saveAnalysisSettings,
+} from "/static/js/analysis-settings.js";
 import {
   lineSetsWdlStatus,
   lineWdlStatus,
@@ -126,7 +128,10 @@ class EngineSupervisor {
       multipv: displayMultipv,
       engineMultipv: Math.max(3, displayMultipv),
       depth: SEARCH_DEPTH,
-      timeBudget: normalizeTimeBudget(requested.timeBudget),
+      timeBudget:
+        requested.timeBudget === undefined
+          ? INITIAL_SETTINGS.timeBudget
+          : normalizeTimeBudget(requested.timeBudget),
     };
     this.mixedRuntime = false;
     this.hasCompletedSearch = false;
@@ -162,7 +167,10 @@ class EngineSupervisor {
         multipv: displayMultipv,
         engineMultipv: Math.max(3, displayMultipv),
         depth: SEARCH_DEPTH,
-        timeBudget: normalizeTimeBudget(settings.timeBudget),
+        timeBudget:
+          settings.timeBudget === undefined
+            ? this.settings.timeBudget
+            : normalizeTimeBudget(settings.timeBudget),
       };
     }
     this._terminateWorker();
@@ -889,15 +897,11 @@ function initializeAnalysis() {
     resetEngineDisplay();
     setStale(false);
     if (workspaceRecord) {
-      if (workspaceRecord.current?.source === "position") {
-        workspaceRecord.current = null;
-      }
-      markCurrentResultSource(workspaceRecord.current?.source || null);
+      workspaceRecord.current = null;
+      markCurrentResultSource(null);
       const draft = currentDraft();
       void updateUnifiedWorkspace((record) => {
-        if (record.current?.source === "position") {
-          record.current = null;
-        }
+        record.current = null;
         record.drafts.position = draft;
         return record;
       });
@@ -1076,7 +1080,10 @@ function initializeAnalysis() {
       return false;
     }
     showPosition(result.position);
-    renderPositionProvenance(result.wdlStatus || null, result.engine);
+    renderPositionSearchEvidence(
+      result.wdlStatus || null,
+      result.engine
+    );
     if (resultSourceElement) {
       resultSourceElement.textContent = messages.sourcePosition;
     }
@@ -1117,14 +1124,7 @@ function initializeAnalysis() {
     analysisSettings.multipv = multipv;
     analysisSettings.resource = resource;
     analysisSettings.timeBudget = timeBudget;
-    try {
-      window.localStorage.setItem(
-        "chessfen.analysis.settings.v1",
-        JSON.stringify({ multipv, resource, timeBudget })
-      );
-    } catch (error) {
-      /* The migrated record still preserves the draft without storage. */
-    }
+    saveAnalysisSettings({ multipv, resource, timeBudget });
     const multipvSelect = root.querySelector("[data-setting-multipv]");
     const resourceSelect = root.querySelector("[data-setting-resource]");
     const timeBudgetSelect = root.querySelector(
@@ -1436,30 +1436,28 @@ function initializeAnalysis() {
     return "";
   }
 
-  function renderPositionProvenance(
-    status,
-    provenance = engineProvenance()
-  ) {
+  function renderEvidenceLabel(status) {
     const label = evidenceLabel(status);
     evidenceElement.textContent = label;
     evidenceElement.hidden = !label;
-    if (!label) {
+    return Boolean(label);
+  }
+
+  function renderPositionProvenance(provenance) {
+    if (!provenance) {
       provenanceElement.textContent = "";
       provenanceElement.hidden = true;
       return;
     }
-    const budgetText = formatTimeBudget(provenance.time_budget_ms, {
-      unlimited: uiText.unlimited,
-      unavailable: uiText.not_available,
+    const parts = searchProvenanceParts({
+      engine: provenance.engine,
+      resource: provenance.resource,
+      runtime: provenance.runtime,
+      depth: provenance.depth,
+      engineMultipv: provenance.engine_multipv,
+      timeBudget: provenance.time_budget_ms,
+      labels: uiText,
     });
-    const parts = [
-      provenance.engine,
-      provenance.resource,
-      provenance.runtime,
-      `${uiText.depth} ${provenance.depth}`,
-      `MultiPV ${provenance.engine_multipv}`,
-      `${uiText.time_budget} ${budgetText}`,
-    ];
     if (Number.isInteger(provenance.reached_depth)) {
       parts.push(
         `${uiText.reached_depth} ${provenance.reached_depth}`
@@ -1470,6 +1468,11 @@ function initializeAnalysis() {
     }
     provenanceElement.textContent = parts.join(" · ");
     provenanceElement.hidden = false;
+  }
+
+  function renderPositionSearchEvidence(status, provenance) {
+    const visible = renderEvidenceLabel(status);
+    renderPositionProvenance(visible ? provenance : null);
   }
 
   function formatWdl(wdl) {
@@ -1689,7 +1692,7 @@ function initializeAnalysis() {
         activeResult?.engine?.reached_depth ?? null,
       reached_depth_max:
         activeResult?.engine?.reached_depth ?? null,
-      time_capped_count: cappedKnown ? (timeCapped ? 1 : 0) : undefined,
+      time_capped_count: cappedKnown ? (timeCapped ? 1 : 0) : null,
       schema_version: activeResult?.schemaVersion ?? SCHEMA_VERSION,
       rules_version: activeResult?.rulesVersion || RULES_VERSION,
       wdl_status: activeResult?.wdlStatus || null,
@@ -1779,10 +1782,6 @@ function initializeAnalysis() {
     const includeExplanations = exportExplanations.checked;
     const lines = activeResult.lines || currentLines;
     const provenance = exportProvenance();
-    if (!provenanceComplete(provenance)) {
-      exportStatus.textContent = exportText.not_available;
-      return;
-    }
     try {
       await exportPgn(root.dataset.exportPgnEndpoint, {
         fen: activePosition.fen,
@@ -1823,10 +1822,6 @@ function initializeAnalysis() {
       ? { ...activeResult, explanation }
       : { ...activeResult, explanation: null };
     const provenance = exportProvenance();
-    if (!provenanceComplete(provenance)) {
-      exportStatus.textContent = exportText.not_available;
-      return;
-    }
     const markdown = buildPositionMarkdown({
       text: exportText,
       assessmentLabels: {
@@ -2115,11 +2110,11 @@ function initializeAnalysis() {
       depth: SEARCH_DEPTH,
       engine_multipv: Math.max(3, analysisSettings.multipv),
       display_multipv: analysisSettings.multipv,
-      time_budget_ms: analysisSettings.timeBudget,
+      time_budget_ms: result ? analysisSettings.timeBudget : undefined,
       reached_depth: Number.isInteger(result?.depth)
         ? result.depth
         : null,
-      time_capped: Boolean(result?.timeCapped),
+      time_capped: result ? Boolean(result.timeCapped) : undefined,
     };
   }
 
@@ -2255,7 +2250,10 @@ function initializeAnalysis() {
           },
         };
         renderLines(visibleLines);
-        renderPositionProvenance(assessed.wdl_status, engineEvidence);
+        renderPositionSearchEvidence(
+          assessed.wdl_status,
+          engineEvidence
+        );
         renderAssessment(assessed.assessment);
         await persistPosition("complete", activeResult);
         explanationSection.hidden = !credentialFeaturesAvailable;
@@ -2303,7 +2301,7 @@ function initializeAnalysis() {
           },
         };
         renderLines(visibleLines);
-        renderPositionProvenance(
+        renderPositionSearchEvidence(
           normalized.wdl_status,
           engineEvidence
         );

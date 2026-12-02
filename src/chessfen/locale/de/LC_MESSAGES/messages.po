@@ -1012,8 +1012,8 @@ msgstr "Vollständig (großer Download)"
 msgid "Full resources are about 99 MB and are downloaded only after this choice."
 msgstr "Vollständige Ressourcen sind etwa 99 MB groß und werden nur nach dieser Auswahl geladen."
 
-msgid "Time per Position"
-msgstr "Zeit pro Stellung"
+msgid "Time budget per Position"
+msgstr "Zeitbudget pro Stellung"
 
 msgid "Unlimited"
 msgstr "Unbegrenzt"

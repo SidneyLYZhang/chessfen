@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, TypeAlias
 
 import chess
 import chess.pgn
@@ -29,6 +29,9 @@ class ExportError(CodedError):
     pass
 
 
+ExportTimeBudget: TypeAlias = int | Literal["unavailable"] | None
+
+
 @dataclass(frozen=True)
 class ExportMetadata:
     schema_version: int
@@ -38,7 +41,7 @@ class ExportMetadata:
     depth: int
     engine_multipv: int
     display_lines: int
-    time_budget_ms: int | Literal["unavailable"] | None
+    time_budget_ms: ExportTimeBudget
     reached_depth_min: int | None
     reached_depth_max: int | None
     time_capped_count: int | None

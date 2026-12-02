@@ -32,10 +32,9 @@ import {
   ANALYSIS_DEPTH,
 } from "/static/js/analysis-config.js";
 import {
+  completedSearchSummary,
   formatDepthRange,
-  formatTimeBudget,
-  provenanceComplete,
-  searchSummary,
+  searchProvenanceParts,
 } from "/static/js/analysis-provenance.js";
 import { loadAnalysisSettings } from "/static/js/analysis-settings.js";
 import { credentialSecurityAvailable } from "/static/js/analysis-credential.js";
@@ -229,43 +228,57 @@ function initializeGameAnalysis() {
     }
   }
 
-  function renderGameProvenance(status, engineMultipv = 3) {
+  function renderEvidenceLabel(status) {
     const label = evidenceLabels[status] || "";
     if (evidenceElement) {
       evidenceElement.textContent = label;
       evidenceElement.hidden = !label;
     }
+    return Boolean(label);
+  }
+
+  function renderGameProvenance(engineMultipv = 3) {
     if (!provenanceElement) {
       return;
     }
-    if (!label) {
+    if (!analysis) {
       provenanceElement.textContent = "";
       provenanceElement.hidden = true;
       return;
     }
-    const budgetText = formatTimeBudget(analysis?.time_budget_ms, {
-      unlimited: uiText.unlimited,
-      unavailable: uiText.not_available,
-    });
-    const summary = searchSummary(analysis?.plies || []);
+    const summary = completedSearchSummary(completed);
     const reachedText = formatDepthRange(
       summary.reached_depth_min,
       summary.reached_depth_max,
-      labels.notAvailable
+      uiText.not_available
     );
-    const parts = [
-      root.dataset.engineVersion || "Stockfish 19",
-      analysisSettings.resource,
-      engineRuntime,
-      `${uiText.depth} ${analysis?.depth ?? SEARCH_DEPTH}`,
-      `MultiPV ${Math.max(3, engineMultipv)}`,
-      `${uiText.time_budget} ${budgetText}`,
-      `${uiText.reached_depth} ${reachedText}`,
+    const parts = searchProvenanceParts({
+      engine: root.dataset.engineVersion || "Stockfish 19",
+      resource: analysisSettings.resource,
+      runtime: engineRuntime,
+      depth: analysis.depth ?? SEARCH_DEPTH,
+      engineMultipv: Math.max(3, engineMultipv),
+      timeBudget: analysis.time_budget_ms,
+      labels: uiText,
+    });
+    parts.push(`${uiText.reached_depth} ${reachedText}`);
+    parts.push(
       `${uiText.time_capped} ${summary.time_capped_count}/` +
-        `${summary.position_count}`,
-    ];
+        `${summary.position_count}`
+    );
     provenanceElement.textContent = parts.join(" · ");
     provenanceElement.hidden = false;
+  }
+
+  function renderGameSearchEvidence(status, engineMultipv = 3) {
+    if (renderEvidenceLabel(status)) {
+      renderGameProvenance(engineMultipv);
+      return;
+    }
+    if (provenanceElement) {
+      provenanceElement.textContent = "";
+      provenanceElement.hidden = true;
+    }
   }
 
   function formatWdl(wdl) {
@@ -523,6 +536,69 @@ function initializeGameAnalysis() {
       )
     );
   }
+
+  window.addEventListener("chessfen:analysis-settings-changed", (event) => {
+    const next = event.detail || {};
+    if (
+      !Number.isInteger(next.multipv) ||
+      !["lite", "full"].includes(next.resource) ||
+      !(
+        next.timeBudget === null ||
+        Number.isInteger(next.timeBudget)
+      )
+    ) {
+      return;
+    }
+    const candidates = engineCandidates(next.resource);
+    const hadRun = Boolean(analysis || hasStarted);
+    if (
+      !engine.configure({
+        candidates,
+        settings: {
+          multipv: next.multipv,
+          timeBudget: next.timeBudget,
+        },
+      })
+    ) {
+      return;
+    }
+    analysisSettings.multipv = next.multipv;
+    analysisSettings.resource = next.resource;
+    analysisSettings.timeBudget = next.timeBudget;
+    engineRuntime = candidates[0].runtime;
+    mixedRuntime = false;
+    runtimeFellBack = false;
+    paintRuntime("checking");
+    resetGameView();
+    void showBoard(game.start_fen).catch(() => {
+      showError(labels.board);
+    });
+    hasStarted = false;
+    lastRunInput = null;
+    setBusy(false);
+    restartButton.disabled = true;
+    setStale(false);
+    status.textContent = hadRun
+      ? uiText.settings_changed_restart
+      : labels.ready;
+    if (hadRun) {
+      setWorkspaceStatus(uiText.workspace_invalidated, false);
+    }
+    void updateUnifiedWorkspace((record) => {
+      record.current = null;
+      record.drafts.game = currentGameInput();
+      return record;
+    }).then((saved) => {
+      if (!saved.ok) {
+        setWorkspaceStatus(uiText.workspace_unsaved, true);
+        return;
+      }
+      markCurrentResultSource(null);
+      if (workspaceStatus?.dataset.error === "true") {
+        setWorkspaceStatus("");
+      }
+    });
+  });
 
   function gameCurrent(status, result = analysis) {
     const input = lastRunInput || currentGameInput();
@@ -1019,7 +1095,7 @@ function initializeGameAnalysis() {
     const storedMeta =
       Object.values(explanations)[0]?.meta || summaryMeta || null;
     const profile = loadLlmProfile();
-    const summary = searchSummary(analysis?.plies || []);
+    const summary = completedSearchSummary(completed);
     return {
       white: exportText.white,
       black: exportText.black,
@@ -1125,10 +1201,6 @@ function initializeGameAnalysis() {
         ? await validGameExplanations()
         : {};
       const provenance = exportProvenance();
-      if (!provenanceComplete(provenance)) {
-        exportStatus.textContent = exportText.not_available;
-        return;
-      }
       await exportPgn(root.dataset.exportPgnEndpoint, {
         pgn: selectedPgn || fallbackPgn,
         game_index: selectedPgn ? 0 : fallbackIndex,
@@ -1174,10 +1246,6 @@ function initializeGameAnalysis() {
       lines: normalizedLines.get(ply.ply) || [],
     }));
     const provenance = exportProvenance();
-    if (!provenanceComplete(provenance)) {
-      exportStatus.textContent = exportText.not_available;
-      return;
-    }
     const markdown = buildGameMarkdown({
       text: exportText,
       assessmentLabels: {
@@ -1249,13 +1317,13 @@ function initializeGameAnalysis() {
       move_class: ply.assessment.move_class,
       tags: ply.assessment.tags,
       depth_limit: ply.assessment.metadata?.depth ?? null,
-      time_budget_ms:
-        ply.assessment.metadata?.time_budget_ms ?? null,
+      time_budget_ms: ply.assessment.metadata?.time_budget_ms,
       reached_depth:
         ply.assessment.metadata?.reached_depth ?? null,
-      time_capped: Boolean(
-        ply.assessment.metadata?.time_capped
-      ),
+      time_capped:
+        typeof ply.assessment.metadata?.time_capped === "boolean"
+          ? ply.assessment.metadata.time_capped
+          : null,
       loss_pct: ply.assessment.loss_pct,
       win_before_S: ply.assessment.win_before_S,
       win_after_S: ply.assessment.win_after_S,
@@ -1292,7 +1360,7 @@ function initializeGameAnalysis() {
   }
 
   function gameProvenance() {
-    const summary = searchSummary(analysis?.plies || []);
+    const summary = completedSearchSummary(completed);
     return {
       schema_version: analysis.schema_version,
       rules_version: analysis.rules_version,
@@ -1308,7 +1376,7 @@ function initializeGameAnalysis() {
         depth: analysis.depth,
         engine_multipv: analysis.engine_multipv,
         display_multipv: analysisSettings.multipv,
-        time_budget_ms: analysis.time_budget_ms ?? null,
+        time_budget_ms: analysis.time_budget_ms,
       },
     };
   }
@@ -1563,7 +1631,10 @@ function initializeGameAnalysis() {
     explanationSection.hidden = !credentialFeaturesAvailable;
     renderSummary();
     renderUsage();
-    renderGameProvenance(payload.wdl_status, payload.engine_multipv);
+    renderGameSearchEvidence(
+      payload.wdl_status,
+      payload.engine_multipv
+    );
     status.textContent = restored
       ? uiText.workspace_restored
       : labels.complete;
@@ -1614,8 +1685,34 @@ function initializeGameAnalysis() {
     await renderGameAnalysis(payload);
   }
 
+  function resetGameView() {
+    completed.fill(null);
+    analysis = null;
+    activePly = 0;
+    activeCandidateLines = [];
+    selectedLineIndex = null;
+    playbackStep = 0;
+    playbackToken += 1;
+    normalizedLines.clear();
+    clearDependentResults();
+    telemetry.hidden = true;
+    depth.textContent = "";
+    nps.textContent = "";
+    rootMove.textContent = "";
+    evaluation.textContent = "";
+    quality.textContent = "";
+    detailSection.hidden = true;
+    playback.hidden = true;
+    playbackStatus.textContent = "";
+    result.hidden = true;
+    empty.hidden = false;
+    linesElement.replaceChildren();
+    graph.replaceChildren();
+    moveList.replaceChildren();
+  }
+
   function clearDependentResults() {
-    renderGameProvenance(null);
+    renderGameSearchEvidence(null);
     for (const key of Object.keys(explanations)) {
       delete explanations[key];
     }
@@ -1650,18 +1747,7 @@ function initializeGameAnalysis() {
     lastRunInput = openedGameInput;
     setStale(false);
     if (reset) {
-      completed.fill(null);
-      analysis = null;
-      clearDependentResults();
-      telemetry.hidden = true;
-      depth.textContent = "";
-      nps.textContent = "";
-      rootMove.textContent = "";
-      result.hidden = true;
-      empty.hidden = false;
-      linesElement.replaceChildren();
-      graph.replaceChildren();
-      moveList.replaceChildren();
+      resetGameView();
     }
     if (reset) {
       await persistGame("incomplete", null);
@@ -1694,6 +1780,7 @@ function initializeGameAnalysis() {
           status.textContent = labels.cancelled;
           return;
         }
+        // Persisted for Game-level search provenance and the benchmark seam.
         completed[index] = {
           lines: result.lines,
           reachedDepth: result.depth,

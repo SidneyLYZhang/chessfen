@@ -1012,7 +1012,7 @@ msgstr "完整版（较大下载）"
 msgid "Full resources are about 99 MB and are downloaded only after this choice."
 msgstr "完整资源约 99 MB，只会在明确选择后下载。"
 
-msgid "Time per Position"
+msgid "Time budget per Position"
 msgstr "每局面时间预算"
 
 msgid "Unlimited"
