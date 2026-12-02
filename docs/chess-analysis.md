@@ -5,7 +5,8 @@
 > MultiPV 至少为 3（页面展示数可独立选择），不实现
 > `Brilliant` 标签；优先使用 Native WDL，若整轮无法取得 Native WDL 则使用
 > 统一估算回退并标记 `degraded`。术语、最终规则和已知验证限制以
-> `CONTEXT.md` 与 `docs/analysis-verification.md` 为准。
+> `CONTEXT.md` 与 `docs/analysis-verification.md` 为准。自适应硬件深度、
+> 引擎构建优化和整局总预算不在当前实现范围内。
 
 
 

@@ -1,12 +1,13 @@
 # Analysis release verification
 
-Date: 2026-12-01
-Scope: Unified Analysis workspace, schema v2 assessments, exports, settings,
-LLM Providers, release regressions, and verification limits.
+Date: 2026-12-02
+Scope: Unified Analysis workspace, schema v2 assessments, exports,
+interaction time budgets, settings, LLM Providers, release regressions, and
+verification limits.
 
 ## Automated gates
 
-- `uv run pytest -q`: 374 passed (final integrated suite for #44).
+- `uv run pytest -q`: 374 passed (final integrated suite for #46).
 - `uv run mypy`: src, tests, and scripts; no issues.
 - JavaScript syntax checks: `node --check` on all changed ES modules.
 - CI installs and exercises Chromium, Firefox, and WebKit Playwright runtimes.
@@ -45,9 +46,10 @@ LLM Providers, release regressions, and verification limits.
 - Position PGN writes the deterministic Move Assessment, tags, Turning Point,
   CPL, win-rate loss, and mate-loss diagnostics to the root comment even when
   generated Explanations are omitted.
-- PGN and Markdown downloads include engine version, fixed depth, engine
-  MultiPV, displayed Candidate Lines, WDL source, schema, and rules. Markdown
-  also includes Key Ply details and the complete detailed Explanation contract.
+- PGN and Markdown downloads include engine version, depth ceiling, time
+  budget, reached-depth provenance, Time-capped state, engine MultiPV,
+  displayed Candidate Lines, WDL source, schema, and rules. Markdown also
+  includes Key Ply details and the complete detailed Explanation contract.
 
 ## Unified workspace and Stale behavior
 
@@ -193,50 +195,53 @@ Provider calls.
 
 ## Performance
 
-Current default from #44: depth-16 ceiling with a per-Position 2000 ms budget.
-The 2026-12-01 result below is the superseded uncapped depth-18 measurement; #46
-will replace it with the depth-16 budget matrix.
+Current default: depth-16 ceiling, per-Position 2000 ms budget, engine MultiPV
+three, displayed Candidate Lines three.
 
 Required accepted scenario: ordinary four-core desktop, current stable Chrome,
-multithreaded lite, fixed depth 18, engine MultiPV three, 60-Ply Game, under 150
-seconds.
+multithreaded lite, depth-16 ceiling, per-Position 2000 ms budget, 60-Ply Game,
+under 150 seconds.
 
+Matrix measured on 2026-12-02 with Playwright Chromium 159.0.8154.6 on Windows
+AMD64: 24 logical CPUs, `navigator.hardwareConcurrency = 24`, engine capped at
+four threads, `crossOriginIsolated: true`, 60 Plies (61 searched Positions):
+
+| Scenario | Budget | Elapsed | Reached depth | Time-capped Positions | 150 s target |
+| --- | ---: | ---: | ---: | ---: | --- |
+| depth 16 default | 2000 ms | **104.72 s** | 9–16 | 45/61 | **Met** |
+| depth 16 comparison | Unlimited | 821.52 s | 16 | 0/61 | Not applicable |
+| depth 18 comparison | 2000 ms | 111.89 s | 8–18 | 43/61 | Not applicable |
+
+- The default meets the 150-second reference target on the available host. The
+  documented ordinary four-core desktop and a separately installed stable
+  Chrome were not available; the host difference is recorded rather than
+  claiming reference-hardware validation.
 - Multithreaded lite is enabled on isolated Analysis documents and verified by
   a real Emscripten pthread handshake and search.
-- The retired 2026-11-26 `standard` preset capped each search with
-  `movetime 2000`; its 107.41-second result is retained only as history and is
-  not directly comparable to the current fixed-depth run without `movetime`.
-- Multithreaded 60-Ply measurement on 2026-12-01:
-  - Browser: Playwright Chromium 159.0.8154.6.
-  - Platform: Windows AMD64, 24 logical CPUs; `crossOriginIsolated: true`;
-    lite engine configured with four threads.
-  - Runtime label: `multithreaded · depth 18`.
-  - Fixed depth 18, engine MultiPV three, displayed Candidate Lines three,
-    no `movetime` cap.
-  - Elapsed analysis time: **597.63 seconds**.
-  - Target status: **NOT MET** on this host. The documented 150-second
-    reference target was measured under the retired 2000 ms `movetime` cap and
-    is not achievable here with uncapped fixed depth 18. The exact documented
-    ordinary four-core desktop hardware was also unavailable; this host exposes
-    24 logical CPUs and the engine is capped at four threads.
-- Cancellation measurement from the same run, using an in-page MutationObserver:
-  - UI "Stopping…" feedback after the cancel action: **0.99 ms** (target 500 ms).
-  - Engine stop to cancelled state: **1.61 ms** (target ordinarily 2 seconds).
+- Depth-16 Unlimited reaches depth 16 on every assessed Ply and never reports a
+  time cap, but takes 821.52 seconds in this scenario. The 150-second target
+  applies only to the default budget.
+- The depth-18 comparison is a benchmark-only module override; production
+  Analysis remains on the depth-16 ceiling. Its reached-depth figures come from
+  raw client engine state; shipped server metadata clamps recorded depth to the
+  production 16 ceiling, so the depth-18 row is comparison-only.
+- Historical measurements are not directly comparable: the retired 2026-11-26
+  `standard` preset capped each search with `movetime 2000` (107.41 s), while
+  the 2026-12-01 uncapped depth-18 run took 597.63 s. Both are superseded by
+  the matrix above.
+- Cancellation measurement from the default run, using an in-page
+  MutationObserver:
+  - UI "Stopping…" feedback after the cancel action: **5.1 ms** (target 500 ms).
+  - Cancelled state after stop: **5.37 ms** (target ordinarily 2 seconds).
 
 Command:
 
 ```sh
-uv run python scripts/benchmark_analysis.py --plies 60 --timeout 900
+uv run python scripts/benchmark_analysis.py --plies 60 --timeout 900 --matrix
 ```
 
-## Known performance gap
-
-The fixed-depth 60-Ply run on 2026-12-01 completed in **597.63 seconds**,
-missing the documented 150-second reference target. The earlier 107.41-second
-measurement used the retired `standard` preset's 2000 ms `movetime` cap, while
-the accepted schema v2 configuration now requires uncapped `depth 18` searches.
-No depth or `movetime` compromise was applied in this ticket; the gap is
-recorded for owner decision.
+Scope limits: adaptive hardware depth, engine-build optimization, and
+total-Game budgets are not implemented.
 
 ## Unmet external checks / blockers
 

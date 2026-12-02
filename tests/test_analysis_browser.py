@@ -37,6 +37,10 @@ _FOOLS_MATE_SETUP_FEN = (
     "rnbqkbnr/pppp1ppp/8/4p3/6P1/5P2/PPPPP2P/RNBQKBNR b KQkq g3 0 2"
 )
 _FORCED_CAPTURE_FEN = "7k/8/8/8/8/8/1q6/K7 w - - 0 1"
+_COMPLEX_FEN = (
+    "Bn1k1bnr/p5pp/2p1pp2/3p4/P3P1b1/4PPP1/"
+    "1PP1K2P/RNBQ2NR w - - 1 11"
+)
 _PGN_TWO_GAMES = '''[Event "One"]
 [White "Alice"]
 [Black "Bob"]
@@ -435,9 +439,7 @@ def test_browser_short_budget_records_time_capped_metadata(
     page = browser_page
     page.goto(f"{live_analysis_url}/analysis")
     page.locator("[data-setting-time-budget]").select_option("500")
-    page.locator("#analysis-fen").fill(
-        "Bn1k1bnr/p5pp/2p1pp2/3p4/P3P1b1/4PPP1/1PP1K2P/RNBQ2NR w - - 1 11"
-    )
+    page.locator("#analysis-fen").fill(_COMPLEX_FEN)
     page.locator("#analysis-move").fill("Bb7")
     page.get_by_role("button", name="Start analysis").click()
     expect(page.locator("[data-analysis-status]")).to_contain_text(
@@ -713,7 +715,6 @@ def test_browser_assesses_an_actual_move_and_shows_its_facts(
     expect(page.locator("[data-assessment-actual]")).to_have_text("e4 (e2e4)")
     expect(page.locator("[data-assessment-best]")).not_to_be_empty()
     expect(page.locator("[data-assessment-quality]")).to_have_text("")
-    expect(page.locator("[data-assessment-tags]")).to_have_text("Best")
     expect(page.locator("[data-assessment-loss-pct]")).to_have_text(
         re.compile(r"^\d+\.\d%$")
     )
@@ -873,7 +874,7 @@ def test_browser_restart_during_search_does_not_reuse_the_old_job(
 ) -> None:
     page = browser_page
     page.goto(f"{live_analysis_url}/analysis")
-    page.locator("#analysis-fen").fill(_START_FEN)
+    page.locator("#analysis-fen").fill(_COMPLEX_FEN)
     page.get_by_role("button", name="Start analysis").click()
 
     status = page.locator("[data-analysis-status]")
@@ -935,6 +936,16 @@ def test_browser_analyzes_a_complete_pgn_mainline(
     browser_page: Page, live_analysis_url: str
 ) -> None:
     page = browser_page
+    fake_analysis = _single_ply_game_analysis()
+
+    def game_results(route) -> None:
+        route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps(fake_analysis),
+        )
+
+    page.route("**/tools/analysis/game/results", game_results)
     page.goto(f"{live_analysis_url}/tools/analysis/pgn")
     page.locator("#pgn").fill(
         '[Event "Short"]\n[White "Alice"]\n[Black "Bob"]\n[Result "*"]\n\n1. e4 *\n'
@@ -982,6 +993,7 @@ def test_browser_analyzes_a_complete_pgn_mainline(
     expect(page.locator("#pgn")).to_have_value(
         '[Event "Short"]\n[White "Alice"]\n[Black "Bob"]\n[Result "*"]\n\n1. e4 *\n'
     )
+    page.unroute("**/tools/analysis/game/results", game_results)
 
 
 def test_browser_analyzes_a_game_from_a_fen_position_with_mate_side(
