@@ -81,14 +81,14 @@ jobs:
           set -euo pipefail
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/)" = "200"
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/admin/login)" = "200"
-          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/tools/analysis)" = "200"
-          curl -sI http://127.0.0.1:8000/tools/analysis \
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/analysis)" = "200"
+          curl -s -D - -o /dev/null http://127.0.0.1:8000/analysis \
             | tr -d '\r' \
             | grep -qi "content-security-policy:.*worker-src 'self'"
-          curl -sI http://127.0.0.1:8000/tools/analysis \
+          curl -s -D - -o /dev/null http://127.0.0.1:8000/analysis \
             | tr -d '\r' \
             | grep -qi '^cross-origin-opener-policy: same-origin$'
-          curl -sI http://127.0.0.1:8000/tools/analysis \
+          curl -s -D - -o /dev/null http://127.0.0.1:8000/analysis \
             | tr -d '\r' \
             | grep -qi '^cross-origin-embedder-policy: require-corp$'
           ! curl -sI http://127.0.0.1:8000/ \
@@ -102,6 +102,7 @@ jobs:
             /static/css/app.css \
             /static/js/app.js \
             /static/js/analysis.js \
+            /static/js/analysis-provenance.js \
             /static/brand/mark.svg \
             /static/brand/favicon.svg \
             /static/brand/icon-512.png \
