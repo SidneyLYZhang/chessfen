@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Literal
 
 import chess
 import chess.pgn
@@ -37,10 +38,10 @@ class ExportMetadata:
     depth: int
     engine_multipv: int
     display_lines: int
-    time_budget_ms: int | None
+    time_budget_ms: int | Literal["unavailable"] | None
     reached_depth_min: int | None
     reached_depth_max: int | None
-    time_capped_count: int
+    time_capped_count: int | None
 
 
 @dataclass(frozen=True)
@@ -82,11 +83,12 @@ def _clamp_comment(value: str) -> str:
 
 def _metadata_comment(metadata: ExportMetadata) -> str:
     wdl_status = metadata.wdl_status or "not available"
-    budget = (
-        "Unlimited"
-        if metadata.time_budget_ms is None
-        else f"{metadata.time_budget_ms} ms"
-    )
+    if metadata.time_budget_ms == "unavailable":
+        budget = "not available"
+    elif metadata.time_budget_ms is None:
+        budget = "Unlimited"
+    else:
+        budget = f"{metadata.time_budget_ms} ms"
     if metadata.reached_depth_min is None:
         reached = "not available"
     elif (
@@ -99,6 +101,11 @@ def _metadata_comment(metadata: ExportMetadata) -> str:
             f"{metadata.reached_depth_min}"
             f"-{metadata.reached_depth_max}"
         )
+    time_capped = (
+        "not available"
+        if metadata.time_capped_count is None
+        else str(metadata.time_capped_count)
+    )
     return _clamp_comment(
         f"{_METADATA_PREFIX} "
         f"schema {metadata.schema_version}; "
@@ -110,7 +117,7 @@ def _metadata_comment(metadata: ExportMetadata) -> str:
         f"Candidate Lines {metadata.display_lines}; "
         f"Time budget {budget}; "
         f"Reached depth {reached}; "
-        f"Time-capped positions {metadata.time_capped_count}."
+        f"Time-capped positions {time_capped}."
     )
 
 

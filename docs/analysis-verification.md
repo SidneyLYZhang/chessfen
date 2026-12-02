@@ -7,15 +7,17 @@ verification limits.
 
 ## Automated gates
 
-- `uv run pytest -q`: 374 passed (final integrated suite for #46).
+- `uv run pytest -q`: 376 passed (final integrated suite for #46 review fixes).
 - `uv run mypy`: src, tests, and scripts; no issues.
 - JavaScript syntax checks: `node --check` on all changed ES modules.
 - CI installs and exercises Chromium, Firefox, and WebKit Playwright runtimes.
 - Existing unit, shell, brand, public API, PGN, Rendering, Recognition, Admin, and
   Docker/static smoke gates remain part of CI.
-- Focused export tests cover schema/rule mismatch rejection, Normal badge
-  omission, standard NAGs, native and estimated Markdown provenance, Key Ply
-  details, Explanation privacy, and three-language downloads.
+- Focused export tests cover schema/rule mismatch rejection, omitted
+  provenance and explicit nulls rendered honestly (Unlimited only for an
+  explicit null time budget), Normal badge omission, standard NAGs, native and
+  estimated Markdown provenance, Key Ply details, Explanation privacy, and
+  three-language downloads.
 
 ## Schema v2 assessment and evidence
 
@@ -40,6 +42,9 @@ verification limits.
   snapped at six decimals; the one-decimal `loss_pct` remains display data.
   A sole legal move keeps its real `win_after_S` component while forcing
   `loss_pct` to zero and emitting Normal + Best.
+- Position Reached depth and Time-capped describe the root search that produced
+  the displayed Candidate Lines. The follow-up actual-move search is not merged
+  into that root provenance.
 - PGN comments retain `[%eval ...]`, `[%cpl ...]`, and standard NAGs while adding
   Move class, tags, Turning Point, win-rate loss, mate-loss diagnostics, and the
   detailed Explanation when enabled.
@@ -165,6 +170,9 @@ Candidate Lines.
 
 - Browser network tests confirm Provider requests go only to the confirmed
   HTTPS Base URL and not to ChessFEN same-origin routes.
+- Browser regressions cover Unlimited cancellation, budget-bound Explanation
+  fingerprints, and discarding an old Game Workspace result that lacks a time
+  budget while preserving its PGN draft.
 - Ciphertext-at-rest inspection confirms plaintext API keys are absent from
   localStorage, IndexedDB, Workspace data, console output, and downloads.
 - Raw reasoning is discarded and is absent from pages, Workspace records, PGN,

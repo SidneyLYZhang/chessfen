@@ -1,5 +1,9 @@
 "use strict";
 
+import {
+  formatDepthRange,
+  formatTimeBudget,
+} from "/static/js/analysis-provenance.js";
 import { readMessages } from "/static/js/ui-messages.js";
 
 export function collectExportText() {
@@ -178,33 +182,33 @@ function assessmentDetails(assessment, text, assessmentLabels) {
 }
 
 function provenanceLines(provenance, text, includeExplanations) {
-  const budget =
-    provenance.time_budget_ms === undefined
+  const budget = formatTimeBudget(provenance.time_budget_ms, {
+    unlimited: text.unlimited,
+    unavailable: text.not_available,
+  });
+  const reached = formatDepthRange(
+    provenance.reached_depth_min,
+    provenance.reached_depth_max,
+    text.not_available
+  );
+  const timeCappedCount =
+    provenance.time_capped_count === null ||
+    provenance.time_capped_count === undefined
       ? text.not_available
-      : provenance.time_budget_ms === null
-        ? text.unlimited
-        : `${provenance.time_budget_ms} ms`;
-  const reachedMin = provenance.reached_depth_min;
-  const reachedMax = provenance.reached_depth_max;
-  const reached =
-    reachedMin === null || reachedMin === undefined
-      ? text.not_available
-      : reachedMax === null ||
-          reachedMax === undefined ||
-          reachedMax === reachedMin
-        ? String(reachedMin)
-        : `${reachedMin}-${reachedMax}`;
+      : provenance.time_capped_count;
   return [
     `- **${text.schema_version}:** ${provenance.schema_version ?? text.not_available}`,
     `- **${text.rules_version}:** ${provenance.rules_version || text.not_available}`,
     `- **${text.wdl_evidence}:** ${evidenceLabel(provenance, text)}`,
     `- **${text.engine}:** ${provenance.engine}`,
     `- **${text.depth}:** ${provenance.depth}`,
-    `- **${text.multipv}:** ${provenance.multipv}`,
-    `- **${text.display_lines}:** ${provenance.display_lines ?? provenance.multipv}`,
+    `- **${text.multipv}:** ${provenance.engine_multipv}`,
+    `- **${text.display_lines}:** ${
+      provenance.display_lines ?? provenance.engine_multipv
+    }`,
     `- **${text.time_budget}:** ${budget}`,
     `- **${text.reached_depth}:** ${reached}`,
-    `- **${text.time_capped}:** ${provenance.time_capped_count ?? 0}`,
+    `- **${text.time_capped}:** ${timeCappedCount}`,
     `- **${text.resource}:** ${provenance.resource}`,
     `- **${text.provider}:** ${provenance.provider}`,
     `- **${text.model}:** ${provenance.model}`,

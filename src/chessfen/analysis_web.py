@@ -135,10 +135,12 @@ class ExportProvenanceRequest(BaseModel):
     depth: int = Field(ge=0, le=200)
     engine_multipv: int = Field(ge=1, le=5)
     display_lines: int = Field(ge=1, le=5)
-    time_budget_ms: int | None = Field(ge=1, le=60_000)
-    reached_depth_min: int | None = Field(ge=0, le=200)
-    reached_depth_max: int | None = Field(ge=0, le=200)
-    time_capped_count: int = Field(ge=0, le=MAX_GAME_PLIES)
+    time_budget_ms: int | None = Field(default=None, ge=1, le=60_000)
+    reached_depth_min: int | None = Field(default=None, ge=0, le=200)
+    reached_depth_max: int | None = Field(default=None, ge=0, le=200)
+    time_capped_count: int | None = Field(
+        default=None, ge=0, le=MAX_GAME_PLIES
+    )
 
 
 class PlyAnnotationRequest(BaseModel):
@@ -570,7 +572,11 @@ def _export_metadata(
         depth=payload.depth,
         engine_multipv=payload.engine_multipv,
         display_lines=payload.display_lines,
-        time_budget_ms=payload.time_budget_ms,
+        time_budget_ms=(
+            payload.time_budget_ms
+            if "time_budget_ms" in payload.model_fields_set
+            else "unavailable"
+        ),
         reached_depth_min=payload.reached_depth_min,
         reached_depth_max=payload.reached_depth_max,
         time_capped_count=payload.time_capped_count,

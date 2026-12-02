@@ -30,8 +30,13 @@ import {
 import { credentialSecurityAvailable } from "/static/js/analysis-credential.js";
 import {
   ANALYSIS_DEPTH,
+  UNLIMITED_TIME_BUDGET,
   normalizeTimeBudget,
 } from "/static/js/analysis-config.js";
+import {
+  formatTimeBudget,
+  provenanceComplete,
+} from "/static/js/analysis-provenance.js";
 import { loadAnalysisSettings } from "/static/js/analysis-settings.js";
 import {
   lineSetsWdlStatus,
@@ -320,18 +325,17 @@ class EngineSupervisor {
           });
         } else {
           this.hasCompletedSearch = true;
-          const reachedDepth = job.depth;
+          const reachedDepth = Math.max(
+            ...lines.map((line) => line.depth)
+          );
           const timeCapped =
             this.settings.timeBudget !== null &&
-            (reachedDepth ?? 0) < this.settings.depth;
+            reachedDepth < this.settings.depth;
           this._finishJob(job, {
             cancelled: false,
             lines,
             bestMove,
-            depth: job.depth,
-            reachedDepth,
-            depthLimit: this.settings.depth,
-            timeBudgetMs: this.settings.timeBudget,
+            depth: reachedDepth,
             timeCapped,
             nps: job.nps,
             rootMove: job.rootMove || lines[0].pv[0],
@@ -1072,7 +1076,7 @@ function initializeAnalysis() {
       return false;
     }
     showPosition(result.position);
-    setWdlEvidence(result.wdlStatus || null, result.engine);
+    renderPositionProvenance(result.wdlStatus || null, result.engine);
     if (resultSourceElement) {
       resultSourceElement.textContent = messages.sourcePosition;
     }
@@ -1129,7 +1133,10 @@ function initializeAnalysis() {
     if (multipvSelect) multipvSelect.value = String(multipv);
     if (resourceSelect) resourceSelect.value = resource;
     if (timeBudgetSelect) {
-      timeBudgetSelect.value = String(timeBudget ?? 0);
+      timeBudgetSelect.value =
+        timeBudget === null
+          ? UNLIMITED_TIME_BUDGET
+          : String(timeBudget);
     }
     engineCandidatesForSettings = engineCandidates(resource);
     engineRuntime = engineCandidatesForSettings[0].runtime;
@@ -1429,7 +1436,10 @@ function initializeAnalysis() {
     return "";
   }
 
-  function setWdlEvidence(status, provenance = engineProvenance()) {
+  function renderPositionProvenance(
+    status,
+    provenance = engineProvenance()
+  ) {
     const label = evidenceLabel(status);
     evidenceElement.textContent = label;
     evidenceElement.hidden = !label;
@@ -1438,12 +1448,10 @@ function initializeAnalysis() {
       provenanceElement.hidden = true;
       return;
     }
-    const budgetText =
-      provenance.time_budget_ms === undefined
-        ? uiText.not_available
-        : provenance.time_budget_ms === null
-          ? uiText.unlimited
-          : `${provenance.time_budget_ms} ms`;
+    const budgetText = formatTimeBudget(provenance.time_budget_ms, {
+      unlimited: uiText.unlimited,
+      unavailable: uiText.not_available,
+    });
     const parts = [
       provenance.engine,
       provenance.resource,
@@ -1559,10 +1567,6 @@ function initializeAnalysis() {
     assessmentEvidence.textContent = evidenceLabel(
       assessment.metadata?.wdl_status
     );
-    setWdlEvidence(
-      assessment.metadata?.wdl_status,
-      activeResult?.engine || engineProvenance()
-    );
     assessmentWdl.hidden = !assessment.wdl_before_S;
     assessmentWdlBefore.textContent = formatWdl(assessment.wdl_before_S);
     assessmentWdlAfter.textContent = formatWdl(assessment.wdl_after_S);
@@ -1669,24 +1673,23 @@ function initializeAnalysis() {
     const profile = loadLlmProfile();
     const meta =
       activeResult?.summaryMeta || activeResult?.explanationMeta || null;
+    const timeCapped = activeResult?.engine?.time_capped;
+    const cappedKnown = typeof timeCapped === "boolean";
     return {
       engine: root.dataset.engineVersion || "Stockfish 19",
       depth: activeResult?.engine?.depth ?? SEARCH_DEPTH,
-      multipv:
+      engine_multipv:
         activeResult?.engine?.engine_multipv ??
         Math.max(3, analysisSettings.multipv),
       display_lines:
         activeResult?.engine?.display_multipv ??
         analysisSettings.multipv,
       time_budget_ms: activeResult?.engine?.time_budget_ms,
-      reached_depth: activeResult?.engine?.reached_depth ?? null,
       reached_depth_min:
         activeResult?.engine?.reached_depth ?? null,
       reached_depth_max:
         activeResult?.engine?.reached_depth ?? null,
-      time_capped: Boolean(activeResult?.engine?.time_capped),
-      time_capped_count:
-        activeResult?.engine?.time_capped ? 1 : 0,
+      time_capped_count: cappedKnown ? (timeCapped ? 1 : 0) : undefined,
       schema_version: activeResult?.schemaVersion ?? SCHEMA_VERSION,
       rules_version: activeResult?.rulesVersion || RULES_VERSION,
       wdl_status: activeResult?.wdlStatus || null,
@@ -1776,6 +1779,10 @@ function initializeAnalysis() {
     const includeExplanations = exportExplanations.checked;
     const lines = activeResult.lines || currentLines;
     const provenance = exportProvenance();
+    if (!provenanceComplete(provenance)) {
+      exportStatus.textContent = exportText.not_available;
+      return;
+    }
     try {
       await exportPgn(root.dataset.exportPgnEndpoint, {
         fen: activePosition.fen,
@@ -1787,7 +1794,7 @@ function initializeAnalysis() {
         wdl_status: activeResult.wdlStatus,
         engine_version: provenance.engine,
         depth: provenance.depth,
-        engine_multipv: provenance.multipv,
+        engine_multipv: provenance.engine_multipv,
         display_lines: provenance.display_lines,
         time_budget_ms: provenance.time_budget_ms,
         reached_depth_min: provenance.reached_depth_min,
@@ -1815,6 +1822,11 @@ function initializeAnalysis() {
     const result = explanation
       ? { ...activeResult, explanation }
       : { ...activeResult, explanation: null };
+    const provenance = exportProvenance();
+    if (!provenanceComplete(provenance)) {
+      exportStatus.textContent = exportText.not_available;
+      return;
+    }
     const markdown = buildPositionMarkdown({
       text: exportText,
       assessmentLabels: {
@@ -1830,7 +1842,7 @@ function initializeAnalysis() {
         ? validPositionSummary()
         : null,
       includeExplanations,
-      provenance: exportProvenance(),
+      provenance,
     });
     downloadText(
       "chessfen-position-analysis.md",
@@ -2095,9 +2107,7 @@ function initializeAnalysis() {
     return lines.slice(0, Math.max(1, analysisSettings.multipv));
   }
 
-  function engineProvenance(result = null, afterResult = null) {
-    const reachedDepths = [result?.reachedDepth, afterResult?.reachedDepth]
-      .filter((value) => Number.isInteger(value));
+  function engineProvenance(result = null) {
     return {
       engine: root.dataset.engineVersion || "Stockfish 19",
       resource: analysisSettings.resource,
@@ -2106,12 +2116,10 @@ function initializeAnalysis() {
       engine_multipv: Math.max(3, analysisSettings.multipv),
       display_multipv: analysisSettings.multipv,
       time_budget_ms: analysisSettings.timeBudget,
-      reached_depth: reachedDepths.length
-        ? Math.min(...reachedDepths)
+      reached_depth: Number.isInteger(result?.depth)
+        ? result.depth
         : null,
-      time_capped: Boolean(
-        result?.timeCapped || afterResult?.timeCapped
-      ),
+      time_capped: Boolean(result?.timeCapped),
     };
   }
 
@@ -2228,13 +2236,8 @@ function initializeAnalysis() {
           return;
         }
         const visibleLines = displayedLines(assessed.lines);
-        setWdlEvidence(
-          assessed.wdl_status,
-          engineProvenance(beforeResult, afterResult)
-        );
-        renderLines(visibleLines);
+        const engineEvidence = engineProvenance(beforeResult);
         activeAssessment = assessed.assessment;
-        renderAssessment(assessed.assessment);
         activeResult = {
           schemaVersion: SCHEMA_VERSION,
           rulesVersion: RULES_VERSION,
@@ -2242,7 +2245,7 @@ function initializeAnalysis() {
           lines: visibleLines,
           assessment: assessed.assessment,
           wdlStatus: assessed.wdl_status,
-          engine: engineProvenance(beforeResult, afterResult),
+          engine: engineEvidence,
           explanation: null,
           explanationMeta: null,
           telemetry: {
@@ -2251,7 +2254,9 @@ function initializeAnalysis() {
             rootMove: beforeResult.rootMove,
           },
         };
-        setWdlEvidence(assessed.wdl_status, activeResult.engine);
+        renderLines(visibleLines);
+        renderPositionProvenance(assessed.wdl_status, engineEvidence);
+        renderAssessment(assessed.assessment);
         await persistPosition("complete", activeResult);
         explanationSection.hidden = !credentialFeaturesAvailable;
         renderExplanation(null, null);
@@ -2280,11 +2285,7 @@ function initializeAnalysis() {
           return;
         }
         const visibleLines = displayedLines(normalized.lines);
-        setWdlEvidence(
-          normalized.wdl_status,
-          engineProvenance(beforeResult)
-        );
-        renderLines(visibleLines);
+        const engineEvidence = engineProvenance(beforeResult);
         activeResult = {
           schemaVersion: SCHEMA_VERSION,
           rulesVersion: RULES_VERSION,
@@ -2292,7 +2293,7 @@ function initializeAnalysis() {
           lines: visibleLines,
           assessment: null,
           wdlStatus: normalized.wdl_status,
-          engine: engineProvenance(beforeResult),
+          engine: engineEvidence,
           explanation: null,
           explanationMeta: null,
           telemetry: {
@@ -2301,6 +2302,11 @@ function initializeAnalysis() {
             rootMove: beforeResult.rootMove,
           },
         };
+        renderLines(visibleLines);
+        renderPositionProvenance(
+          normalized.wdl_status,
+          engineEvidence
+        );
         await persistPosition("complete", activeResult);
         explanationSection.hidden = !credentialFeaturesAvailable;
         renderExplanation(null, null);

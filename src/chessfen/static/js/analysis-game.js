@@ -31,6 +31,12 @@ import { EngineSupervisor, engineCandidates } from "/static/js/analysis.js";
 import {
   ANALYSIS_DEPTH,
 } from "/static/js/analysis-config.js";
+import {
+  formatDepthRange,
+  formatTimeBudget,
+  provenanceComplete,
+  searchSummary,
+} from "/static/js/analysis-provenance.js";
 import { loadAnalysisSettings } from "/static/js/analysis-settings.js";
 import { credentialSecurityAvailable } from "/static/js/analysis-credential.js";
 import {
@@ -223,7 +229,7 @@ function initializeGameAnalysis() {
     }
   }
 
-  function setGameEvidence(status, multipv = 3) {
+  function renderGameProvenance(status, engineMultipv = 3) {
     const label = evidenceLabels[status] || "";
     if (evidenceElement) {
       evidenceElement.textContent = label;
@@ -237,32 +243,26 @@ function initializeGameAnalysis() {
       provenanceElement.hidden = true;
       return;
     }
-    const budget = analysis?.time_budget_ms;
-    const budgetText =
-      budget === undefined
-        ? uiText.not_available
-        : budget === null
-          ? uiText.unlimited
-          : `${budget} ms`;
-    const reachedDepths = (analysis?.plies || [])
-      .map((ply) => ply.assessment?.metadata?.reached_depth)
-      .filter((value) => Number.isInteger(value));
-    const reachedText = reachedDepths.length
-      ? `${Math.min(...reachedDepths)}–${Math.max(...reachedDepths)}`
-      : labels.notAvailable;
-    const cappedCount = (analysis?.plies || []).filter(
-      (ply) => ply.assessment?.metadata?.time_capped
-    ).length;
-    const total = analysis?.plies?.length || 0;
+    const budgetText = formatTimeBudget(analysis?.time_budget_ms, {
+      unlimited: uiText.unlimited,
+      unavailable: uiText.not_available,
+    });
+    const summary = searchSummary(analysis?.plies || []);
+    const reachedText = formatDepthRange(
+      summary.reached_depth_min,
+      summary.reached_depth_max,
+      labels.notAvailable
+    );
     const parts = [
       root.dataset.engineVersion || "Stockfish 19",
       analysisSettings.resource,
       engineRuntime,
       `${uiText.depth} ${analysis?.depth ?? SEARCH_DEPTH}`,
-      `MultiPV ${Math.max(3, multipv)}`,
+      `MultiPV ${Math.max(3, engineMultipv)}`,
       `${uiText.time_budget} ${budgetText}`,
       `${uiText.reached_depth} ${reachedText}`,
-      `${uiText.time_capped} ${cappedCount}/${total}`,
+      `${uiText.time_capped} ${summary.time_capped_count}/` +
+        `${summary.position_count}`,
     ];
     provenanceElement.textContent = parts.join(" · ");
     provenanceElement.hidden = false;
@@ -795,9 +795,13 @@ function initializeGameAnalysis() {
     )
       ? String(assessment.metadata.reached_depth)
       : labels.notAvailable;
-    detailTimeCapped.textContent = assessment.metadata?.time_capped
-      ? uiText.yes
-      : uiText.no;
+    const timeCapped = assessment.metadata?.time_capped;
+    detailTimeCapped.textContent =
+      typeof timeCapped === "boolean"
+        ? timeCapped
+          ? uiText.yes
+          : uiText.no
+        : labels.notAvailable;
     detailTerminal.textContent = terminalText(assessment.terminal);
     detailExplain.hidden =
       !assessment.is_key || !credentialFeaturesAvailable;
@@ -1015,29 +1019,20 @@ function initializeGameAnalysis() {
     const storedMeta =
       Object.values(explanations)[0]?.meta || summaryMeta || null;
     const profile = loadLlmProfile();
-    const plies = analysis?.plies || [];
-    const reachedDepths = plies
-      .map((ply) => ply.assessment?.metadata?.reached_depth)
-      .filter((value) => Number.isInteger(value));
+    const summary = searchSummary(analysis?.plies || []);
     return {
       white: exportText.white,
       black: exportText.black,
       engine: root.dataset.engineVersion || "Stockfish 19",
       depth: analysis?.depth ?? SEARCH_DEPTH,
-      multipv:
+      engine_multipv:
         analysis?.engine_multipv ??
         Math.max(3, analysisSettings.multipv),
       display_lines: analysisSettings.multipv,
       time_budget_ms: analysis?.time_budget_ms,
-      reached_depth_min: reachedDepths.length
-        ? Math.min(...reachedDepths)
-        : null,
-      reached_depth_max: reachedDepths.length
-        ? Math.max(...reachedDepths)
-        : null,
-      time_capped_count: plies.filter(
-        (ply) => ply.assessment?.metadata?.time_capped
-      ).length,
+      reached_depth_min: summary.reached_depth_min,
+      reached_depth_max: summary.reached_depth_max,
+      time_capped_count: summary.time_capped_count,
       schema_version: analysis?.schema_version ?? null,
       rules_version: analysis?.rules_version || null,
       wdl_status: analysis?.wdl_status || null,
@@ -1130,6 +1125,10 @@ function initializeGameAnalysis() {
         ? await validGameExplanations()
         : {};
       const provenance = exportProvenance();
+      if (!provenanceComplete(provenance)) {
+        exportStatus.textContent = exportText.not_available;
+        return;
+      }
       await exportPgn(root.dataset.exportPgnEndpoint, {
         pgn: selectedPgn || fallbackPgn,
         game_index: selectedPgn ? 0 : fallbackIndex,
@@ -1139,7 +1138,7 @@ function initializeGameAnalysis() {
         wdl_status: analysis.wdl_status,
         engine_version: provenance.engine,
         depth: provenance.depth,
-        engine_multipv: provenance.multipv,
+        engine_multipv: provenance.engine_multipv,
         display_lines: provenance.display_lines,
         time_budget_ms: provenance.time_budget_ms,
         reached_depth_min: provenance.reached_depth_min,
@@ -1174,6 +1173,11 @@ function initializeGameAnalysis() {
     const exportLines = analysis.plies.map((ply) => ({
       lines: normalizedLines.get(ply.ply) || [],
     }));
+    const provenance = exportProvenance();
+    if (!provenanceComplete(provenance)) {
+      exportStatus.textContent = exportText.not_available;
+      return;
+    }
     const markdown = buildGameMarkdown({
       text: exportText,
       assessmentLabels: {
@@ -1192,7 +1196,7 @@ function initializeGameAnalysis() {
         ? validGameSummary()
         : null,
       includeExplanations,
-      provenance: exportProvenance(),
+      provenance,
     });
     downloadText(
       "chessfen-game-analysis.md",
@@ -1288,23 +1292,14 @@ function initializeGameAnalysis() {
   }
 
   function gameProvenance() {
-    const reachedDepths = (analysis?.plies || [])
-      .map((ply) => ply.assessment?.metadata?.reached_depth)
-      .filter((value) => Number.isInteger(value));
+    const summary = searchSummary(analysis?.plies || []);
     return {
       schema_version: analysis.schema_version,
       rules_version: analysis.rules_version,
       wdl_status: analysis.wdl_status,
-      time_budget_ms: analysis.time_budget_ms ?? null,
-      reached_depth_min: reachedDepths.length
-        ? Math.min(...reachedDepths)
-        : null,
-      reached_depth_max: reachedDepths.length
-        ? Math.max(...reachedDepths)
-        : null,
-      time_capped_count: (analysis?.plies || []).filter(
-        (ply) => ply.assessment?.metadata?.time_capped
-      ).length,
+      reached_depth_min: summary.reached_depth_min,
+      reached_depth_max: summary.reached_depth_max,
+      time_capped_count: summary.time_capped_count,
       engine: {
         name: "Stockfish",
         version: root.dataset.engineVersion || "Stockfish 19",
@@ -1568,7 +1563,7 @@ function initializeGameAnalysis() {
     explanationSection.hidden = !credentialFeaturesAvailable;
     renderSummary();
     renderUsage();
-    setGameEvidence(payload.wdl_status, payload.engine_multipv);
+    renderGameProvenance(payload.wdl_status, payload.engine_multipv);
     status.textContent = restored
       ? uiText.workspace_restored
       : labels.complete;
@@ -1620,7 +1615,7 @@ function initializeGameAnalysis() {
   }
 
   function clearDependentResults() {
-    setGameEvidence(null);
+    renderGameProvenance(null);
     for (const key of Object.keys(explanations)) {
       delete explanations[key];
     }
@@ -1701,9 +1696,7 @@ function initializeGameAnalysis() {
         }
         completed[index] = {
           lines: result.lines,
-          reachedDepth: result.reachedDepth,
-          depthLimit: result.depthLimit,
-          timeBudgetMs: result.timeBudgetMs,
+          reachedDepth: result.depth,
           timeCapped: result.timeCapped,
         };
         await persistGame("incomplete", analysis);

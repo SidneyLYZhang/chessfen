@@ -5,8 +5,10 @@ import { loadLlmProfile } from "/static/js/analysis-llm.js";
 import {
   ANALYSIS_DEPTH,
   DEFAULT_TIME_BUDGET_MS,
+  UNLIMITED_TIME_BUDGET,
   normalizeTimeBudget,
 } from "/static/js/analysis-config.js";
+import { formatTimeBudget } from "/static/js/analysis-provenance.js";
 import { readMessages } from "/static/js/ui-messages.js";
 
 const STORAGE_KEY = "chessfen.analysis.settings.v1";
@@ -61,17 +63,19 @@ export function bindAnalysisSettings(root, onChange, beforeChange = null) {
     multipv.value = String(settings.multipv);
     resource.value = settings.resource;
     if (timeBudget) {
-      timeBudget.value = String(settings.timeBudget ?? 0);
+      timeBudget.value =
+        settings.timeBudget === null
+          ? UNLIMITED_TIME_BUDGET
+          : String(settings.timeBudget);
     }
     warning.hidden = settings.resource !== "full";
     const resourceLabel =
       settings.resource === "full"
         ? root.dataset.resourceFull || "Full"
         : root.dataset.resourceLite || "Lite";
-    const budgetLabel =
-      settings.timeBudget === null
-        ? root.dataset.budgetUnlimited || "Unlimited"
-        : `${settings.timeBudget} ms`;
+    const budgetLabel = formatTimeBudget(settings.timeBudget, {
+      unlimited: root.dataset.budgetUnlimited || "Unlimited",
+    });
     provenance.textContent =
       `${root.dataset.engineVersion || "Stockfish 19"} · ` +
       `${resourceLabel} · ${uiText.depth} ${ANALYSIS_DEPTH} · ` +

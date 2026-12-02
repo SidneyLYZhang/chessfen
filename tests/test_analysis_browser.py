@@ -351,6 +351,22 @@ def test_real_browser_engine_analyzes_cancels_and_restarts(
     assert console_errors == []
 
 
+def test_browser_unlimited_budget_remains_cancellable(
+    browser_page: Page, live_analysis_url: str
+) -> None:
+    page = browser_page
+    page.goto(f"{live_analysis_url}/analysis")
+    page.locator("[data-setting-time-budget]").select_option("unlimited")
+    page.locator("#analysis-fen").fill(_COMPLEX_FEN)
+    page.get_by_role("button", name="Start analysis").click()
+    cancel = page.get_by_role("button", name="Cancel")
+    expect(cancel).to_be_enabled(timeout=30_000)
+    cancel.click()
+    expect(page.locator("[data-analysis-status]")).to_contain_text(
+        "Analysis cancelled", timeout=30_000
+    )
+
+
 def test_browser_engine_uses_depth16_time_budget_and_wdl(
     browser_page: Page, live_analysis_url: str
 ) -> None:
@@ -414,7 +430,7 @@ def test_browser_unlimited_budget_reaches_depth16_without_movetime(
         })()"""
     )
     page.goto(f"{live_analysis_url}/analysis")
-    page.locator("[data-setting-time-budget]").select_option("0")
+    page.locator("[data-setting-time-budget]").select_option("unlimited")
     page.locator("#analysis-fen").fill(_START_FEN)
     page.get_by_role("button", name="Start analysis").click()
     expect(page.locator("[data-analysis-status]")).to_contain_text(
@@ -454,6 +470,9 @@ def test_browser_short_budget_records_time_capped_metadata(
     assert metadata["time_capped"] is True
     assert current["engine"]["timeBudget"] == 500
     assert current["engine"]["depth"] == 16
+    assert current["result"]["engine"]["reached_depth"] == metadata[
+        "reached_depth"
+    ]
     assert current["result"]["engine"]["time_capped"] is True
     provenance = page.locator("[data-analysis-provenance]")
     expect(provenance).to_contain_text("Time budget 500 ms")
@@ -1933,6 +1952,95 @@ def test_browser_discards_a_saved_result_without_budget_snapshot(
     assert page.locator("#analysis-fen").input_value() == _START_FEN
     unified = json.loads(_unified_workspace_record_text(page))
     assert unified["current"] is None
+
+
+def test_browser_discards_a_saved_game_result_without_budget_snapshot(
+    browser_page: Page, live_analysis_url: str
+) -> None:
+    page = browser_page
+    pgn_text = (
+        '[Event "Old"]\n[White "A"]\n[Black "B"]\n\n1. e4 e5 *\n'
+    )
+    page.goto(f"{live_analysis_url}/tools/analysis/pgn")
+    page.locator("#pgn").fill(pgn_text)
+    page.get_by_role("button", name="Parse PGN").click()
+    page.get_by_role("button", name="Open Game").click()
+    page.wait_for_load_state("load")
+    page.wait_for_selector("[data-game-root][data-game-ready='true']")
+    page.evaluate(
+        """async (pgn) => {
+          const root = document.querySelector("[data-game-root]");
+          const gameData = JSON.parse(root.dataset.game);
+          const open = indexedDB.open("chessfen-analysis", 1);
+          const db = await new Promise((resolve, reject) => {
+            open.onsuccess = () => resolve(open.result);
+            open.onerror = () => reject(open.error);
+          });
+          await new Promise((resolve, reject) => {
+            const tx = db.transaction("workspaces", "readwrite");
+            tx.objectStore("workspaces").put({
+              id: "unified-current",
+              version: 2,
+              drafts: {
+                position: { fen: "", move: "" },
+                game: { pgn, gameIndex: "0" },
+              },
+              current: {
+                source: "game",
+                input: { pgn, gameIndex: "0" },
+                settings: {
+                  multipv: 3,
+                  resource: "lite",
+                  timeBudget: 2000,
+                },
+                engine: {
+                  name: "Stockfish",
+                  version: "19.0.1",
+                  resource: "lite",
+                  runtime: "single-threaded",
+                  mixed: false,
+                  fallback: false,
+                  multipv: 3,
+                  engineMultipv: 3,
+                  depth: 16,
+                  completed: [],
+                  wdlFallback: false,
+                },
+                presentation: { language: "en", audience: "club" },
+                status: "incomplete",
+                result: null,
+                gameData,
+                explanations: {},
+                summaryExplanation: null,
+                summaryMeta: null,
+                usageTotals: {
+                  prompt: 0,
+                  completion: 0,
+                  reasoning: 0,
+                  total: 0,
+                },
+              },
+            });
+            tx.oncomplete = resolve;
+            tx.onerror = () => reject(tx.error);
+          });
+          db.close();
+        }""",
+        pgn_text,
+    )
+    page.goto(f"{live_analysis_url}/tools/analysis/pgn")
+    expect(page.locator("[data-workspace-restore]")).to_be_visible()
+    with page.expect_navigation():
+        page.locator("[data-workspace-restore-button]").click()
+    page.wait_for_selector("[data-game-root][data-game-ready='true']")
+    expect(page.locator("[data-workspace-status]")).to_contain_text(
+        "discarded because engine settings changed"
+    )
+    expect(page.locator("[data-game-result]")).to_be_hidden()
+    expect(page.locator("#pgn")).to_have_value(pgn_text)
+    unified = json.loads(_unified_workspace_record_text(page))
+    assert unified["current"] is None
+    assert unified["drafts"]["game"]["pgn"] == pgn_text
 
 
 def test_browser_resumes_the_first_incomplete_game_position(
@@ -3503,7 +3611,7 @@ def test_browser_game_unlimited_budget_reaches_depth16(
         })()"""
     )
     page.goto(f"{live_analysis_url}/analysis")
-    page.locator("[data-setting-time-budget]").select_option("0")
+    page.locator("[data-setting-time-budget]").select_option("unlimited")
     page.goto(f"{live_analysis_url}/tools/analysis/pgn")
     page.locator("#pgn").fill('[White "A"]\n[Black "B"]\n\n1. e4 *')
     page.get_by_role("button", name="Parse PGN").click()
@@ -3610,7 +3718,7 @@ def test_browser_game_detail_explanation_requires_key_and_grounds_payload(
         "Analysis complete", timeout=30_000
     )
     expect(page.locator("[data-game-provenance]")).to_contain_text(
-        "Reached depth 14–16"
+        "Reached depth 14-16"
     )
     expect(page.locator("[data-game-provenance]")).to_contain_text(
         "Time-capped 1/2"
@@ -3733,10 +3841,22 @@ def test_browser_explanation_fingerprint_binds_source_and_prompt(
             { ...payload, engine: { depth: 18, engine_multipv: 4 } },
             profile
           );
+          const changedBudget = llm.explanationFingerprint(
+            {
+              ...payload,
+              engine: { depth: 18, time_budget_ms: 4000 },
+            },
+            profile
+          );
           const changedProvider = llm.explanationFingerprint(payload, {
             ...profile,
             model: "gpt-5.1",
           });
+          const meta = {
+            language: profile.language,
+            audience: profile.audience,
+            fingerprint: baseline,
+          };
           return {
             promptVersion: llm.EXPLANATION_PROMPT_VERSION,
             stable:
@@ -3745,7 +3865,21 @@ def test_browser_explanation_fingerprint_binds_source_and_prompt(
             changedSource: changedSource !== baseline,
             changedMove: changedMove !== baseline,
             changedPresentation: changedPresentation !== baseline,
+            changedBudget: changedBudget !== baseline,
             changedProvider: changedProvider !== baseline,
+            cacheValid: llm.explanationCacheState(
+              payload,
+              profile,
+              meta
+            ).valid,
+            changedBudgetCacheValid: llm.explanationCacheState(
+              {
+                ...payload,
+                engine: { depth: 18, time_budget_ms: 4000 },
+              },
+              profile,
+              meta
+            ).valid,
           };
         }"""
     )
@@ -3754,7 +3888,10 @@ def test_browser_explanation_fingerprint_binds_source_and_prompt(
     assert result["changedSource"] is True
     assert result["changedMove"] is True
     assert result["changedPresentation"] is True
+    assert result["changedBudget"] is True
     assert result["changedProvider"] is True
+    assert result["cacheValid"] is True
+    assert result["changedBudgetCacheValid"] is False
 
 
 def test_browser_locks_the_llm_after_the_configured_idle_timeout(

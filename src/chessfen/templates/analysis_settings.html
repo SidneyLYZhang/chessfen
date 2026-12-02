@@ -25,7 +25,7 @@
         <option value="1000">1000 ms</option>
         <option value="2000">2000 ms</option>
         <option value="4000">4000 ms</option>
-        <option value="0">{% trans %}Unlimited{% endtrans %}</option>
+        <option value="unlimited">{% trans %}Unlimited{% endtrans %}</option>
       </select>
     </div>
     <div class="field">
@@ -37,7 +37,7 @@
     </div>
   </div>
   <p class="field-hint" data-setting-resource-warning hidden>{% trans %}Full resources are about 99 MB and are downloaded only after this choice.{% endtrans %}</p>
-  <p class="field-hint">{% trans %}Search stops at depth 16 or the time budget, whichever comes first.{% endtrans %}</p>
+  <p class="field-hint">{% trans %}Search stops at the configured depth ceiling or the time budget, whichever comes first.{% endtrans %}</p>
   <p class="field-hint" data-engine-provenance>Stockfish 19 · {% trans %}Lite{% endtrans %}</p>
   <p class="field-hint" data-engine-runtime>{% trans %}Runtime is selected after checking browser support.{% endtrans %}</p>
   <p class="field-hint" data-llm-config-summary></p>
