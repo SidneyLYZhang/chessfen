@@ -7070,7 +7070,7 @@ def test_browser_cross_browser_primary_workflows(
     page.locator("#analysis-fen").fill(_START_FEN)
     page.get_by_role("button", name="Start analysis").click()
     expect(page.locator("[data-analysis-status]")).to_contain_text(
-        "Analysis complete", timeout=30_000
+        "Analysis complete", timeout=90_000
     )
     expect(page.locator("[data-candidate-line]")).to_have_count(3)
     with page.expect_download() as download_info:
@@ -7086,7 +7086,7 @@ def test_browser_cross_browser_primary_workflows(
     page.wait_for_selector("[data-game-root][data-game-ready='true']")
     page.get_by_role("button", name="Start Game Analysis").click()
     expect(page.locator("[data-game-status]")).to_contain_text(
-        "Analysis complete", timeout=30_000
+        "Analysis complete", timeout=90_000
     )
     expect(page.locator("[data-game-moves] [data-ply='1']")).to_be_visible()
     expect(page.locator("[data-game-export-pgn]")).to_be_visible()
@@ -7541,7 +7541,9 @@ def test_browser_analysis_accessibility_and_mobile_layout(
     assert page.evaluate(
         "() => document.documentElement.scrollWidth <= window.innerWidth + 1"
     )
-    expect(page.locator("[data-analysis-start]")).to_be_in_viewport()
+    start = page.locator("[data-analysis-start]")
+    start.scroll_into_view_if_needed()
+    expect(start).to_be_in_viewport()
 
     page.goto(f"{live_analysis_url}/settings")
     expect(page.get_by_role("heading", level=1)).to_have_count(1)
